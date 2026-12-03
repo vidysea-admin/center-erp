@@ -303,8 +303,9 @@ function DailyDigestInner() {
           Digest-only is ON but no one can receive the digest, so the approval mails are currently going nowhere. Add an active recipient under Admin, Defaults, or switch digest-only off.
         </div>
       )}
-      {mayPublish && meta && (!meta.email_enabled || meta.recipients === 0) && (
+      {mayPublish && meta && (!meta.email_enabled || meta.recipients === 0 || meta.digest_enabled === false) && (
         <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="digest-mail-warning">
+          {meta.digest_enabled === false ? `The 22:00 mail is switched off in Admin, Defaults.${meta.recipients > 0 && meta.email_enabled ? " Publish now still sends." : ""} ` : ""}
           {meta.recipients === 0 ? "No digest recipients are set (Admin, Defaults), so no digest mail goes out. " : ""}
           {!meta.email_enabled ? "Email is switched off in Defaults, so the digest is recorded as skipped instead of being sent." : ""}
         </div>

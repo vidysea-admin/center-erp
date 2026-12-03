@@ -247,7 +247,8 @@ const RELEASE_NOTE_ARCHIVE_283 =
 // -355 note: the scheduled daily digest moves to 22:00 IST and goes Monday to Saturday only (23 Nov). No number is quoted.
 // -356 note: the daily report mail has no table descriptions; Against target reads trainers as a headcount and students as new
 // ones each week, and gains an enrolment target (Umesh, 24 Nov). No number is quoted.
-export const RELEASE = "2026.08.14-356";
+// -357 note: an Admin, Defaults switch turns the 22:00 daily digest on or off; it stays on (Umesh, 3 Dec). No number is quoted.
+export const RELEASE = "2026.08.14-357";
 const RELEASE_NOTE_ARCHIVE_318 =
   "-318 changes what you can see about someone who was dropped from a batch, and what the screen "  +
   "says when several things are done at once and some of them fail. "  +
@@ -319,6 +320,13 @@ const RELEASE_NOTE_ARCHIVE_321 =
 // planning tracker keeps batches waiting for results). Each was shown by the unit's own checks; the pass was recorded by the
 // checker. No number is quoted.
 export const RELEASE_NOTE_CURRENT =
+  "-357: Admin, Defaults has a new switch, Send the daily digest at 22:00 IST, ticked by default. " +
+  "Switched off, the 22:00 daily report mail is not sent; the list of people who get it is kept, and Publish now on the Reports, Daily digest screen still sends. That screen says so while the switch is off. " +
+  "The switch cannot be turned off while Digest only is on, and Digest only cannot be turned on while the switch is off, because the cost-approval mails would then reach nobody. " +
+  "The switch is on, so the mail still goes as before: who receives it, the time and the days are unchanged.";
+
+// -357: the -356 note moved here unchanged when -357 became current.
+const RELEASE_NOTE_ARCHIVE_356 =
   "-356: the daily report mail no longer carries the grey description lines under each table. They are still on the Reports, Daily digest screen. " +
   "Against target now reads each row the way it really works. Trainers are a headcount: the target is the total number of trained trainers we should have by that week, and it is not added up over the weeks, so two weeks of 10 mean 10, not 20. The report compares it with the trainers trained today, those assigned to a live batch plus those free to assign. If a week has no trainer figure, the latest earlier one is used. " +
   "Students are counted as new ones each week: a week's target is that week's figure, and the cumulative target is the weeks added up from the first target week. " +
@@ -2434,6 +2442,8 @@ const RELEASE_NOTE_ARCHIVE =
   // -354: ARCHIVE_353 wired in here in the SAME bump that declared it, same discipline.
   // -355: ARCHIVE_354 wired in here in the SAME bump that declared it, same discipline.
   // -356: ARCHIVE_355 wired in here in the SAME bump that declared it, same discipline.
+  // -357: ARCHIVE_356 wired in here in the SAME bump that declared it, same discipline.
+  RELEASE_NOTE_ARCHIVE_356 + " " +
   RELEASE_NOTE_ARCHIVE_355 + " " +
   RELEASE_NOTE_ARCHIVE_354 + " " +
   RELEASE_NOTE_ARCHIVE_353 + " " +

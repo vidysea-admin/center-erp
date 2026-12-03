@@ -406,6 +406,14 @@ listed as an ERP user and as a typed address with the same email is one claim an
 or claim when the IST day (read from the day string, `istWeekday`, never the process clock) is a Sunday, so a Sunday leaves
 no claim and no MailLog row. Fixed in code by decision, not an Admin setting. Publish now is not limited by the day.
 
+**On/off switch (-357, Umesh 3 Dec).** `Defaults.digest_enabled` (default true; a missing field counts as ON) is the
+Admin, Defaults checkbox "Send the daily digest at 22:00 IST". OFF makes `digestTick` return `fired:false` with
+`DIGEST_SWITCHED_OFF` before any lock or claim, so an OFF day leaves no trace; the list and Publish now are untouched.
+`PUT /api/defaults` refuses (400) the digest OFF while "Digest only" is ON and the reverse, since the approval mails
+would reach nobody; `digest_enabled` is part of the same compare-and-set as the other two digest fields. Should the
+DB still hold both (a restore, a script), `perEventSuppress` in `mailer.ts` does not fold the approval mails: they go
+out on their own.
+
 **Admins share one mail (-354, Umesh 2026-11-13).** After each copy is rendered for its own viewer, `groupAdmins`
 (`lib/daily-digest.ts`) puts the deliverable ACCOUNT recipients with role Admin whose html+text are byte-identical into
 one mail: To = the first of them in the Defaults list, CC = the rest (`sendMail`'s `cc`, every address tested like the
@@ -509,9 +517,9 @@ separated) by `validateRecipientList` in `lib/daily-digest.ts` and judged by `re
 separator-only list, more than 50 entries, any control character such as CR/LF/NUL/tab, or a `u:` id that does
 not exist is a 400). Only a holder of `defaults.manage` with `can_edit` writes it (Admin by default; the right is grantable, Rule 40). QA-2923 (Umesh 2026-10-17): ONLY an Admin may ADD a typed address, because it receives the cost report; a non-Admin grantee may pick ERP users and keep or remove what is stored, and a write by one that adds a typed entry is a 403 with nothing written (`newTypedAddresses` in `lib/daily-digest.ts`, tested in the `PUT /api/defaults` list branch; the Defaults screen hides the typed box unless the session role is Admin), and `GET /api/defaults` returns it
 as "" to everyone without `defaults.manage`. Format is judged only when the list CHANGES, so an old value
-re-sent by a whole-form save is not refused. The Defaults write is a compare-and-set on the two digest fields
-(`findOneAndUpdate` filtered on the values that were validated), so two concurrent saves cannot leave
-digest-only ON with an empty list (409). The picker is `GET /api/reports/daily/recipients` (`defaults.manage`
+re-sent by a whole-form save is not refused. The Defaults write is a compare-and-set on the three digest fields
+(`findOneAndUpdate` filtered on the values that were validated, `digest_enabled` since -357), so two concurrent saves
+cannot leave digest-only ON with an empty list, or digest-only ON with the digest switched off (409). The picker is `GET /api/reports/daily/recipients` (`defaults.manage`
 only): active, non-Trainer ERP users by name and email, plus `health`.
 
 **Who sees what (3.0e typed-address rendering).** An ERP account always gets ITS OWN view: its centre scope, and

@@ -1659,6 +1659,15 @@ function DefaultsTab({ error, setError }: any) {
               <span className="block text-xs text-gray-500">Off: every send is skipped and recorded as skipped. Sending also stays off until the mail credentials are configured on the server.</span>
             </span>
           </label>
+          {/* -357 (Manish 2026-12-03): on/off for the 22:00 digest. Off stops only the scheduled mail. */}
+          <label className="flex items-start gap-2 text-sm">
+            <input data-testid="digest-enabled-toggle" type="checkbox" className="mt-0.5" checked={form.digest_enabled ?? true}
+              onChange={(e) => setForm({ ...form, digest_enabled: e.target.checked })} />
+            <span>
+              <span className="font-medium">Send the daily digest at 22:00 IST (Monday to Saturday)</span>
+              <span className="block text-xs text-gray-500">On (default): the digest goes to everyone listed below. Off: the 22:00 mail stops; the list below and Publish now stay as they are. It cannot be switched off while &quot;Digest only&quot; is on.</span>
+            </span>
+          </label>
           {/* mtg-c1 (R4, Umesh 2026-10-06: "Screen + 1 mail"): the 22:00 IST daily digest. Recipients are ERP
               accounts; the finance section goes only to those who hold finance.view. */}
           <DigestRecipients value={form.digest_recipients ?? ""} onChange={(v) => setForm({ ...form, digest_recipients: v })} toggleOn={form.digest_only_approval_mails === true} reloadKey={savedKey} canType={(_sess?.user as any)?.role === "Admin"} />

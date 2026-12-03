@@ -62,6 +62,7 @@ export const DIGEST_MAX_ATTEMPTS = 3;
 export const DIGEST_RETRY_GAP_MS = 10 * 60_000;
 export const DIGEST_SENDING_STALE_MS = 15 * 60_000;
 export const DIGEST_MAX_RECIPIENTS = 50;
+export const DIGEST_SWITCHED_OFF = "the daily digest is switched off in Admin, Defaults";
 
 export type DigestResult = {
   to: string;
@@ -345,6 +346,9 @@ export async function digestTick(opts: { now?: Date; instance?: string; includeT
   // cannot spill into it either, because a retry never leaves its own IST day.
   if (istWeekday(day) === 0) return { fired: false, day, reason: `no scheduled digest on Sunday (it goes ${DIGEST_SEND_DAYS})`, results: [] };
   await dbConnect();
+  // -357: the Admin switch. Checked before any lock or claim, so a day with the digest OFF leaves no trace and nothing
+  // to retry; switched back ON the same evening, the next tick sends as usual. Publish now does not read it.
+  if ((await getDefaults()).digest_enabled === false) return { fired: false, day, reason: DIGEST_SWITCHED_OFF, results: [] };
   if (!opts.skipLock && !(await takeJobLock("daily-digest", 10 * 60_000, instance))) {
     return { fired: false, day, reason: "another container holds the daily-digest lock", results: [] };
   }
@@ -451,5 +455,5 @@ export async function digestHealth() {
   const resolved = await resolveRecipients(String(d.digest_recipients ?? ""));
   const deliverable = resolved.filter(isDeliverable).length;
   const digest_only = d.digest_only_approval_mails === true;
-  return { digest_only, recipients: resolved.length, deliverable, digest_only_nobody: digest_only && deliverable === 0 };
+  return { digest_only, recipients: resolved.length, deliverable, digest_only_nobody: digest_only && deliverable === 0, digest_enabled: d.digest_enabled !== false };
 }

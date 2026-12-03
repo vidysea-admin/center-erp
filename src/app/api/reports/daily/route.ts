@@ -23,6 +23,6 @@ export const GET = apiHandler(async (req: NextRequest) => {
   // listed recipient can receive the digest, so the approval mails are going nowhere; the screen says so in red.
   return NextResponse.json({
     ...digest,
-    meta: { email_enabled: defaults.email_enabled !== false, recipients: health.recipients, deliverable: health.deliverable, digest_only: health.digest_only, digest_only_nobody: health.digest_only_nobody, hour: DIGEST_HOUR_IST },
+    meta: { email_enabled: defaults.email_enabled !== false, recipients: health.recipients, deliverable: health.deliverable, digest_only: health.digest_only, digest_only_nobody: health.digest_only_nobody, digest_enabled: defaults.digest_enabled !== false, hour: DIGEST_HOUR_IST },
   });
 });

@@ -1956,6 +1956,8 @@ const DefaultsSchema = new Schema({
   // warning as above: omit here = the PUT's $set is silently dropped.
   digest_recipients: { type: String, default: "" },
   digest_only_approval_mails: { type: Boolean, default: false },
+  // -357: on/off for the 22:00 scheduled digest (Publish now is not affected). Default ON.
+  digest_enabled: { type: Boolean, default: true },
   // Client-contract counting rules, confirmed by Manish 2026-08-12.
   // "Appeared" is NOT reduced by absentees — the client counts everyone who reached assessment
   // stage. Kept as a toggle because it is a contract term, not a scheme rule, and the next

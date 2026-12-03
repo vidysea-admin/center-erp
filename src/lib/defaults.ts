@@ -71,6 +71,9 @@ export type AppDefaults = {
   // When ON, the per-approval mails ("approval needed", "cost corrected") are folded into the digest: each
   // is skipped and RECORDED as skipped, with the reason. The bell notification is untouched. Default OFF.
   digest_only_approval_mails: boolean;
+  // -357 (Manish 2026-12-03): on/off for the 22:00 scheduled digest. OFF stops only the scheduled tick; the list and
+  // Publish now are untouched. Default ON, so a document without the field behaves as before.
+  digest_enabled: boolean;
 };
 
 // Fallbacks for every tunable. A Defaults document written before a field existed simply
@@ -122,6 +125,7 @@ export const DEFAULT_VALUES: AppDefaults = {
   email_enabled: true,
   digest_recipients: "",
   digest_only_approval_mails: false,
+  digest_enabled: true,
 };
 
 export async function getDefaults(): Promise<AppDefaults> {

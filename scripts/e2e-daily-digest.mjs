@@ -23,6 +23,8 @@
 //   D5  the IST day boundary: 23:59 and 00:01 IST land on opposite days, in every encoding
 //   T1  the tick fires at 22:00 IST and not at 21:59 (-355)
 //   T7  no scheduled digest on a Sunday (-355); Saturday and Monday fire; Publish now still works on a Sunday
+//   W1  the Admin on/off switch (-357): OFF = no 22:00 mail, no claim; Publish now still sends; ON by default;
+//       refused OFF while "digest only" is ON and the reverse
 //   T2  two concurrent ticks give exactly one mail per recipient
 //   T3  a lock held by another instance means nothing is sent and the day is not consumed
 //   T4  a restart after a send does not send again; the next IST day does send
@@ -1907,6 +1909,79 @@ await arm("T7 no scheduled digest on a Sunday", async () => {
   await jobLocks.deleteMany({ _id: "daily-digest-manual" });
   const pub = await req(admin, "POST", "/api/reports/daily/publish", { date: SUN });
   ok("T7: Publish now for a Sunday still mails (a person pressing the button, not the schedule)", pub.status === 200 && pub.data?.attempted === 1 && (await mailLogs.countDocuments({ entity: "DailyDigest", subject: mailSubject(SUN) })) === 1, JSON.stringify({ st: pub.status, a: pub.data?.attempted }));
+  await setListDirect("");
+  await wipeLocks();
+});
+
+// ---- W1 (-357, Manish 2026-12-03): an on/off switch for the 22:00 digest in Admin, Defaults. Default ON (a document
+// without the field behaves as today). OFF stops only the scheduled tick: no claim, no mail row; the list is kept and
+// Publish now still sends. "Digest only" cannot be ON while the digest is OFF (its approvals would reach nobody).
+await arm("W1 daily digest on/off switch", async () => {
+  const W_OFF = "2031-09-09", W_ON = "2031-09-10";   // Tuesday, Wednesday
+  await wipeLocks();
+  await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $unset: { digest_enabled: "" }, $set: { digest_only_approval_mails: false } });
+  await setListDirect(`u:${uAdm.id}`);
+  const absent = await getDef();
+  ok("W1: a Defaults document without the field reads as ON (digest_enabled true)", absent?.digest_enabled === true, JSON.stringify(absent?.digest_enabled));
+  const bad = await setDefaults({ digest_enabled: "false" });
+  ok("W1: digest_enabled as a string is refused (400) and nothing changes", bad.status === 400 && (await getDef())?.digest_enabled === true, `${bad.status}`);
+  const off = await setDefaults({ digest_enabled: false });
+  ok("W1: Admin can switch the digest OFF (200) and it reads back OFF; the list is kept", off.status === 200 && (await getDef())?.digest_enabled === false && (await getDef())?.digest_recipients === `u:${uAdm.id}`, `${off.status} ${JSON.stringify(off.data).slice(0, 120)}`);
+  const tOff = await tick(istAt(W_OFF, 22, 0, 0), "w1off-" + s);
+  const tOff2 = await tick(istAt(W_OFF, 22, 30, 0), "w1off2-" + s);
+  ok("W1: OFF: the 22:00 tick fires nothing and says it is switched off; no claim and no mail row for the day",
+    tOff.status === 200 && tOff.data?.fired === false && /switched off/i.test(String(tOff.data?.reason)) && tOff2.data?.fired === false
+    && (await jobLocks.countDocuments({ _id: { $regex: `^digest-sent:${W_OFF}:` } })) === 0 && (await mailLogs.countDocuments({ entity: "DailyDigest", subject: mailSubject(W_OFF) })) === 0,
+    JSON.stringify(tOff.data).slice(0, 200));
+  await jobLocks.deleteMany({ _id: "daily-digest-manual" });
+  const pub = await req(admin, "POST", "/api/reports/daily/publish", { date: W_OFF });
+  ok("W1: OFF: Publish now still sends (a person pressing the button)", pub.status === 200 && pub.data?.attempted === 1 && (await mailLogs.countDocuments({ entity: "DailyDigest", subject: mailSubject(W_OFF) })) === 1, JSON.stringify({ st: pub.status, a: pub.data?.attempted }));
+  const meta = (await req(admin, "GET", `/api/reports/daily?date=${W_OFF}`)).data?.meta;
+  ok("W1: OFF: the digest screen's meta says digest_enabled false", meta?.digest_enabled === false, JSON.stringify(meta));
+  const dOnly = await setDefaults({ digest_only_approval_mails: true });
+  ok("W1: 'digest only' ON while the digest is OFF is refused (400) and stays OFF", dOnly.status === 400 && (await getDef())?.digest_only_approval_mails === false, `${dOnly.status} ${JSON.stringify(dOnly.data).slice(0, 140)}`);
+  const both = await setDefaults({ digest_enabled: false, digest_only_approval_mails: true });
+  ok("W1: ...also in one request with the digest OFF", both.status === 400 && (await getDef())?.digest_only_approval_mails === false, `${both.status}`);
+  const on = await setDefaults({ digest_enabled: true });
+  const tOn = await tick(istAt(W_ON, 22, 0, 0), "w1on-" + s);
+  ok("W1: switched back ON, the next 22:00 tick sends as before", on.status === 200 && tOn.data?.fired === true && (await mailLogs.countDocuments({ entity: "DailyDigest", subject: mailSubject(W_ON) })) === 1, JSON.stringify(tOn.data).slice(0, 160));
+  const dOnOk = await setDefaults({ digest_only_approval_mails: true });
+  const offWhileOnly = await setDefaults({ digest_enabled: false });
+  ok("W1: switching the digest OFF while 'digest only' is ON is refused (400) and the digest stays ON",
+    dOnOk.status === 200 && offWhileOnly.status === 400 && /digest only/i.test(JSON.stringify(offWhileOnly.data)) && (await getDef())?.digest_enabled === true, `${dOnOk.status} ${offWhileOnly.status} ${JSON.stringify(offWhileOnly.data).slice(0, 140)}`);
+  const bothFromOn = await setDefaults({ digest_enabled: false, digest_only_approval_mails: true });
+  ok("W1: with both ON, one request sending digest OFF + 'digest only' ON is refused with the 'cannot be switched off' message",
+    bothFromOn.status === 400 && /cannot be switched off/i.test(JSON.stringify(bothFromOn.data)) && (await getDef())?.digest_enabled === true, `${bothFromOn.status} ${JSON.stringify(bothFromOn.data).slice(0, 160)}`);
+  await setDefaults({ digest_only_approval_mails: false });
+  // the race (reviewer): digest OFF and 'digest only' ON sent at the same time must never BOTH land
+  const wRaced = [];
+  for (let i = 0; i < 10; i++) {
+    await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $set: { digest_enabled: true, digest_only_approval_mails: false, digest_recipients: `u:${uAdm.id}` } });
+    const [p1, p2] = await Promise.all([req(admin, "PUT", "/api/defaults", { digest_enabled: false }), req(admin, "PUT", "/api/defaults", { digest_only_approval_mails: true })]);
+    const d = await dbDef();
+    if (d.digest_only_approval_mails === true && d.digest_enabled === false) wRaced.push(`round ${i}: digest OFF + digest-only ON (${p1.status}/${p2.status})`);
+    if (![200, 400, 409].includes(p1.status) || ![200, 400, 409].includes(p2.status)) wRaced.push(`round ${i}: ${p1.status}/${p2.status}`);
+  }
+  ok("W1: 10 rounds of two concurrent PUTs (digest OFF vs 'digest only' ON): never both (the write is conditional on digest_enabled too)", wRaced.length === 0, wRaced.join(" | "));
+  // defence in depth (reviewer): if the DB holds digest-only ON with the digest OFF (a restore, a script), the
+  // approval mails are NOT folded into a digest that will not go
+  await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $set: { digest_enabled: false, digest_only_approval_mails: true } });
+  await req(admin, "PUT", "/api/approvals", { action: "cost.post", enabled: true, approver_role: "Admin" });
+  const wPark = await parkCost(`w1 digest off + digest only ${s}`);
+  const wRows = wPark.id ? await settledMail(wPark.id) : [];
+  ok("W1: digest-only ON with the digest OFF (set in the DB): the per-approval mail is NOT held back by the digest-only mode",
+    wPark.status === 202 && wRows.length > 0 && !wRows.some((m) => /digest-only/i.test(String(m.reason ?? ""))), JSON.stringify({ st: wPark.status, n: wRows.length, reasons: [...new Set(wRows.map((m) => m.reason))] }));
+  await req(admin, "PUT", "/api/approvals", { action: "cost.post", enabled: false, approver_role: "Admin" });
+  if (wPark.id) await db.collection("approvalrequests").deleteMany({ _id: oid(wPark.id) });
+  await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $set: { digest_enabled: true, digest_only_approval_mails: false } });
+  const locked = await req(uA.cookie, "PUT", "/api/defaults", { digest_enabled: false });
+  ok("W1: a user without defaults.manage cannot switch it (403) and it stays ON", locked.status === 403 && (await getDef())?.digest_enabled === true, `${locked.status}`);
+  const { ctx, page } = await newPage(uAdm.email, PW);
+  await page.goto(`${BASE}/admin?tab=defaults`, { waitUntil: "domcontentloaded" });
+  const box = page.getByTestId("digest-enabled-toggle");
+  await box.waitFor({ timeout: 20000 });
+  ok("W1: Admin, Defaults shows the switch, ticked (ON) by default, with its label", (await box.isChecked()) === true && /daily digest at 22:00/i.test(await page.locator("body").innerText()), "");
+  await ctx.close();
   await setListDirect("");
   await wipeLocks();
 });

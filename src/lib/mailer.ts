@@ -198,7 +198,10 @@ export const suppressFor = (u: { mail_enabled?: unknown }) =>
 export const DIGEST_ONLY_REASON = "digest-only mode: per-approval mails are folded into the 22:00 daily digest (Monday to Saturday)";
 async function perEventSuppress(perEvent: boolean | undefined): Promise<string | undefined> {
   if (!perEvent) return undefined;
-  return (await getDefaults()).digest_only_approval_mails === true ? DIGEST_ONLY_REASON : undefined;
+  // -357: folded only into a digest that will go. With the 22:00 digest switched off (the API refuses that pair,
+  // but a restore or a script could write it) the approval mail goes out on its own rather than nowhere.
+  const d = await getDefaults();
+  return d.digest_only_approval_mails === true && d.digest_enabled !== false ? DIGEST_ONLY_REASON : undefined;
 }
 
 // approval-decision-mail (C4, Umesh 2026-10-19): the person who raised a request never receives the

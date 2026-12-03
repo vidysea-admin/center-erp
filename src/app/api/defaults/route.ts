@@ -45,6 +45,9 @@ export const PUT = apiHandler(async (req: NextRequest) => {
   if (body.digest_only_approval_mails !== undefined && typeof body.digest_only_approval_mails !== "boolean") {
     throw new HttpError(400, "digest_only_approval_mails must be a boolean.");
   }
+  if (body.digest_enabled !== undefined && typeof body.digest_enabled !== "boolean") {
+    throw new HttpError(400, "digest_enabled must be a boolean.");
+  }
   if (body.digest_recipients !== undefined && typeof body.digest_recipients !== "string") {
     throw new HttpError(400, "digest_recipients must be text: email addresses separated by commas.");
   }
@@ -57,14 +60,24 @@ export const PUT = apiHandler(async (req: NextRequest) => {
   // syntactically valid typed address that is no account (QA-2883, rewritten for the custom list). Judged on the
   // values the document will hold after this write, and the write below is CONDITIONAL on those same stored values
   // (checker A1: two concurrent requests, one switching ON and one emptying the list, each passed alone).
-  const touchesDigest = body.digest_only_approval_mails !== undefined || body.digest_recipients !== undefined;
-  let digestSeen: { on: boolean; list: string } | null = null;
+  const touchesDigest = body.digest_only_approval_mails !== undefined || body.digest_recipients !== undefined || body.digest_enabled !== undefined;
+  let digestSeen: { on: boolean; list: string; enabled: boolean } | null = null;
   if (touchesDigest) {
     const cur = await getDefaults();
     const curOn = cur.digest_only_approval_mails === true;
     const curList = String(cur.digest_recipients ?? "");
-    digestSeen = { on: curOn, list: curList };
+    const curEnabled = cur.digest_enabled !== false;
+    digestSeen = { on: curOn, list: curList, enabled: curEnabled };
     const willOn = (body.digest_only_approval_mails ?? curOn) === true;
+    // -357: "digest only" folds the cost-approval mails into the digest, so the two cannot be ON and OFF together:
+    // the approvals would reach nobody. Judged on the values after this write, under the same compare-and-set.
+    const willEnabled = (body.digest_enabled ?? curEnabled) !== false;
+    if (willOn && !willEnabled && (body.digest_enabled !== undefined || body.digest_only_approval_mails !== undefined)) {
+      // the message names the change that cannot happen: switching OFF a digest that is ON, or turning on "digest only"
+      throw new HttpError(400, curEnabled
+        ? "The daily digest cannot be switched off while 'Digest only' is on: the cost-approval mails would then reach nobody. Switch 'Digest only' off first."
+        : "'Digest only' cannot be switched on while the daily digest is off: the cost-approval mails would then reach nobody. Switch the daily digest on first.");
+    }
     const listChanges = body.digest_recipients !== undefined && body.digest_recipients !== curList;
     const toggleChanges = body.digest_only_approval_mails !== undefined && body.digest_only_approval_mails !== curOn;
     let willList = curList;
@@ -120,6 +133,8 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     "email_enabled",
     // mtg-c1 (R4): the daily digest - who gets it, and whether per-approval mails fold into it
     "digest_recipients", "digest_only_approval_mails",
+    // -357: on/off for the 22:00 scheduled digest
+    "digest_enabled",
   ]) {
     if (body[f] !== undefined) set[f] = body[f];
   }
@@ -130,7 +145,7 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     // (getDefaults() above has already created the singleton, so there is no upsert here.)
     const holds = (f: string, v: unknown, dflt: unknown) => (v === dflt ? { $or: [{ [f]: v }, { [f]: { $exists: false } }] } : { [f]: v });
     doc = await Defaults.findOneAndUpdate(
-      { _singleton: "defaults", $and: [holds("digest_only_approval_mails", digestSeen.on, false), holds("digest_recipients", digestSeen.list, "")] },
+      { _singleton: "defaults", $and: [holds("digest_only_approval_mails", digestSeen.on, false), holds("digest_recipients", digestSeen.list, ""), holds("digest_enabled", digestSeen.enabled, true)] },
       { $set: set }, { new: true },
     );
     if (!doc) throw new HttpError(409, "The digest settings were changed by someone else while you were saving. Reload the page and save again.");
