@@ -407,7 +407,8 @@ or claim when the IST day (read from the day string, `istWeekday`, never the pro
 no claim and no MailLog row. Fixed in code by decision, not an Admin setting. Publish now is not limited by the day.
 
 **On/off switch (-357, Umesh 3 Dec).** `Defaults.digest_enabled` (default true; a missing field counts as ON) is the
-Admin, Defaults checkbox "Send the daily digest at 22:00 IST". OFF makes `digestTick` return `fired:false` with
+Admin, Defaults switch "Send the daily digest at 22:00 IST" (-358: an On/Off switch that saves only this field on click,
+not with the section Save; a refusal leaves it where it was and shows the reason beside it). OFF makes `digestTick` return `fired:false` with
 `DIGEST_SWITCHED_OFF` before any lock or claim, so an OFF day leaves no trace; the list and Publish now are untouched.
 `PUT /api/defaults` refuses (400) the digest OFF while "Digest only" is ON and the reverse, since the approval mails
 would reach nobody; `digest_enabled` is part of the same compare-and-set as the other two digest fields. Should the

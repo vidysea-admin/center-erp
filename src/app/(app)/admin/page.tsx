@@ -1474,25 +1474,51 @@ function SchemeRow({ s, onSave }: { s: any; onSave: (id: string, patch: any) => 
 function DefaultsTab({ error, setError }: any) {
   const [form, setForm] = useState<any>(null);
   const [savedKey, setSavedKey] = useState("0");   // bumped after a save so the digest control re-reads who can receive it
+  // -358: the digest on/off switch saves on its own click (only that one field), so it needs its own busy/result state,
+  // the last "Digest only" value the server holds (an unsaved change to it locks the switch), and the section-save flag
+  const [digestBusy, setDigestBusy] = useState(false);
+  const [digestMsg, setDigestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savedDigestOnly, setSavedDigestOnly] = useState(false);
+  const [sectionSaving, setSectionSaving] = useState(false);
   const { data: _sess } = useSession();            // QA-2923: only an Admin may type an outside digest address
-  useEffect(() => { api("/api/defaults").then((d) => setForm(d.item)).catch((e: any) => setError(e.message)); }, []);
+  useEffect(() => { api("/api/defaults").then((d) => { setForm(d.item); setSavedDigestOnly(d.item?.digest_only_approval_mails === true); }).catch((e: any) => setError(e.message)); }, []);
   // QA-2761 / QA-2763 (5): Umesh's exact complaint. Six Save buttons, and this handler gave no busy
   // state, no reload and no message - a Save that worked and a Save that did nothing looked the same.
   // It clears the old banner, re-reads what the server now serves (GET, not the PUT body: the PUT
   // answers with the raw document, the GET with the merged defaults this form was loaded from), and
   // rethrows, so each Save button can show pending, a check mark, or red. A change to any field puts
   // the buttons back to active (resetKey).
+  // -358: the section Saves never send digest_enabled - the switch saves itself, so the form's copy can only be stale
+  // and would silently undo another admin's change.
   async function save() {
-    setError("");
+    setError(""); setDigestMsg(null); setSectionSaving(true);
     try {
-      await api("/api/defaults", { method: "PUT", json: form });
+      const { digest_enabled: _switchSavesItself, ...body } = form;
+      await api("/api/defaults", { method: "PUT", json: body });
       const d = await api("/api/defaults");
-      if (d?.item) setForm(d.item);
+      if (d?.item) { setForm(d.item); setSavedDigestOnly(d.item.digest_only_approval_mails === true); }
       setSavedKey(String(Date.now()));
     } catch (e: any) { setError(e.message); throw e; }
+    finally { setSectionSaving(false); }
+  }
+  // -358 (Umesh 3 Dec): a switch, not a checkbox, and it takes effect on the click. It sends ONLY digest_enabled, so
+  // unsaved edits elsewhere in the form are neither saved nor lost; a refusal (e.g. while "Digest only" is on)
+  // leaves the switch where it was and says why next to it.
+  async function saveDigestEnabled(next: boolean) {
+    if (digestLocked) return;
+    setError(""); setDigestMsg(null); setDigestBusy(true);
+    try {
+      await api("/api/defaults", { method: "PUT", json: { digest_enabled: next } });
+      setForm((f: any) => ({ ...f, digest_enabled: next }));
+      setDigestMsg({ ok: true, text: next ? "Saved: the 22:00 digest is ON." : "Saved: the 22:00 digest is OFF." });
+    } catch (e: any) { setDigestMsg({ ok: false, text: e.message }); }
+    finally { setDigestBusy(false); }
   }
   if (!form) return null;
   const formKey = JSON.stringify(form);
+  const digestOn = form.digest_enabled !== false;
+  const digestOnlyUnsaved = (form.digest_only_approval_mails === true) !== savedDigestOnly;
+  const digestLocked = digestBusy || sectionSaving || digestOnlyUnsaved;
   const FIELDS: [string, string][] = [
     ["batch_size", "Default batch size"], ["duration_days", "Duration days"], ["buffer_days", "Buffer days"],
     ["completion_deadline_days", "Completion deadline days"], ["mobilisation_lead_days", "Mobilisation lead days"],
@@ -1660,20 +1686,29 @@ function DefaultsTab({ error, setError }: any) {
             </span>
           </label>
           {/* -357 (Manish 2026-12-03): on/off for the 22:00 digest. Off stops only the scheduled mail. */}
-          <label className="flex items-start gap-2 text-sm">
-            <input data-testid="digest-enabled-toggle" type="checkbox" className="mt-0.5" checked={form.digest_enabled ?? true}
-              onChange={(e) => setForm({ ...form, digest_enabled: e.target.checked })} />
+          <div className="flex items-start gap-3 text-sm">
+            <button type="button" role="switch" aria-checked={digestOn} aria-label="Send the daily digest at 22:00 IST" data-testid="digest-enabled-toggle"
+              aria-disabled={digestLocked} aria-describedby="digest-enabled-help digest-enabled-msg" onClick={() => saveDigestEnabled(!digestOn)}
+              className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded text-xs font-semibold aria-disabled:cursor-not-allowed aria-disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+              <span className={digestOn ? "text-gray-400" : "text-gray-900"}>Off</span>
+              <span className={`relative inline-block h-5 w-9 rounded-full transition-colors ${digestOn ? "bg-emerald-600" : "bg-gray-300"}`}>
+                <span className={`absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${digestOn ? "translate-x-[18px]" : "translate-x-0.5"}`} />
+              </span>
+              <span className={digestOn ? "text-emerald-700" : "text-gray-400"}>On</span>
+            </button>
             <span>
               <span className="font-medium">Send the daily digest at 22:00 IST (Monday to Saturday)</span>
-              <span className="block text-xs text-gray-500">On (default): the digest goes to everyone listed below. Off: the 22:00 mail stops; the list below and Publish now stay as they are. It cannot be switched off while &quot;Digest only&quot; is on.</span>
+              <span id="digest-enabled-help" className="block text-xs text-gray-500">On (default): the digest goes to everyone listed below. Off: the 22:00 mail stops; the list below and Publish now stay as they are. The switch is saved as soon as you click it; no Save needed. It cannot be switched off while &quot;Digest only&quot; is on.</span>
+              {digestOnlyUnsaved && <span className="block text-xs text-amber-700">&quot;Digest only&quot; has an unsaved change below: save &quot;Digest only&quot; first (the Save of this section), then use this switch.</span>}
+              {digestMsg && <span id="digest-enabled-msg" data-testid="digest-enabled-msg" role={digestMsg.ok ? "status" : "alert"} className={`block text-xs ${digestMsg.ok ? "text-emerald-700" : "text-red-700"}`}>{digestMsg.text}</span>}
             </span>
-          </label>
+          </div>
           {/* mtg-c1 (R4, Umesh 2026-10-06: "Screen + 1 mail"): the 22:00 IST daily digest. Recipients are ERP
               accounts; the finance section goes only to those who hold finance.view. */}
           <DigestRecipients value={form.digest_recipients ?? ""} onChange={(v) => setForm({ ...form, digest_recipients: v })} toggleOn={form.digest_only_approval_mails === true} reloadKey={savedKey} canType={(_sess?.user as any)?.role === "Admin"} />
           <label className="flex items-start gap-2 text-sm">
             <input data-testid="digest-only-toggle" type="checkbox" className="mt-0.5" checked={form.digest_only_approval_mails === true}
-              onChange={(e) => setForm({ ...form, digest_only_approval_mails: e.target.checked })} />
+              onChange={(e) => { setDigestMsg(null); setForm({ ...form, digest_only_approval_mails: e.target.checked }); }} />
             <span>
               <span className="font-medium">Digest only: stop the separate mail for each approval</span>
               <span className="block text-xs text-gray-500">On: the mails for COST approvals (a cost waiting for approval, a new cost head, a corrected cost) are not sent one by one; each is recorded as skipped, with this reason, and the approver still sees the bell and the cost block of the digest. Other approvals keep their own mail. Needs at least one digest recipient. Off (default): every approval sends its own mail.</span>

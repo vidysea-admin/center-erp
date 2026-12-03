@@ -1981,7 +1981,60 @@ await arm("W1 daily digest on/off switch", async () => {
   const box = page.getByTestId("digest-enabled-toggle");
   await box.waitFor({ timeout: 20000 });
   ok("W1: Admin, Defaults shows the switch, ticked (ON) by default, with its label", (await box.isChecked()) === true && /daily digest at 22:00/i.test(await page.locator("body").innerText()), "");
+  // -358 (Umesh 3 Dec: "toggle on / toggle off, ek taraf On ek taraf Off"): a real switch, saved on click
+  const sw = { role: await box.getAttribute("role"), aria: await box.getAttribute("aria-checked"), text: (await box.innerText().catch(() => "")).replace(/\s+/g, " ") };
+  ok("W1/S: it is an On/Off switch (role=switch, aria-checked true), with Off on one side and On on the other", sw.role === "switch" && sw.aria === "true" && /off/i.test(sw.text) && /on/i.test(sw.text), JSON.stringify(sw));
+  const ariaIs = async (v) => { for (let i = 0; i < 40; i++) { if ((await box.getAttribute("aria-checked")) === v) return true; await sleep(250); } return false; };
+  const msg = page.getByTestId("digest-enabled-msg");
+  // 1) one click saves ONLY the switch: an unsaved edit elsewhere is neither saved nor lost
+  const bsInput = page.getByLabel("Default batch size");
+  const bsBefore = (await getDef())?.batch_size;
+  const bsTyped = String(Number(bsBefore) + 7);
+  await bsInput.fill(bsTyped);
+  await box.click();
+  const offAria = await ariaIs("false");
+  const afterOff = await getDef();
+  ok("W1/S: one click switches it OFF and SAVES it (no Save button pressed); the switch reads Off", offAria && afterOff?.digest_enabled === false, `aria ${offAria} db ${afterOff?.digest_enabled}`);
+  ok("W1/S: ...it saves ONLY the switch: the unsaved batch size is not saved, and is still in its box", afterOff?.batch_size === bsBefore && (await bsInput.inputValue()) === bsTyped, `db ${afterOff?.batch_size} box ${await bsInput.inputValue()}`);
+  ok("W1/S: ...and says so beside the switch, as a status line", /Saved.*OFF/i.test(await msg.innerText().catch(() => "")) && (await msg.getAttribute("role")) === "status", await msg.innerText().catch(() => "(none)"));
+  await box.click();
+  const onAria = await ariaIs("true");
+  ok("W1/S: a second click switches it back ON and saves it", onAria && (await getDef())?.digest_enabled === true, `aria ${onAria}`);
+  // 2) the section Save never carries the switch: a stale copy cannot undo another admin's change
+  await box.click(); await ariaIs("false");
+  await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $set: { digest_enabled: true } });   // another admin switched it ON
+  const planningCard = page.getByRole("heading", { name: "Planning defaults (§8)", exact: true }).locator("xpath=ancestor::div[contains(@class, 'rounded-xl')][1]");
+  await planningCard.getByRole("button", { name: "Save", exact: true }).click();
+  let bsSaved = false;
+  for (let i = 0; i < 40 && !bsSaved; i++) { bsSaved = String((await getDef())?.batch_size) === bsTyped; if (!bsSaved) await sleep(250); }
+  await sleep(500);
+  ok("W1/S: the section Save saves the batch size but does NOT touch the switch (another admin's ON is kept)", bsSaved && (await getDef())?.digest_enabled === true, `bs ${bsSaved} digest ${(await getDef())?.digest_enabled}`);
+  ok("W1/S: ...and the old 'Saved' line beside the switch is cleared by that Save", (await msg.count()) === 0, `${await msg.count()}`);
+  await setDefaults({ batch_size: bsBefore });
+  // 3) refused while 'Digest only' is ON: stays On, reason beside it as an alert
+  await setDefaults({ digest_only_approval_mails: true });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await box.waitFor({ timeout: 20000 });
+  await box.click();
+  await msg.waitFor({ timeout: 10000 }).catch(() => {});
+  ok("W1/S: with 'Digest only' ON the click is refused: the switch stays On, the DB stays ON, and the reason is beside it as an alert",
+    (await box.getAttribute("aria-checked")) === "true" && (await dbDef())?.digest_enabled === true && /cannot be switched off while 'Digest only' is on/i.test(await msg.innerText().catch(() => "")) && (await msg.getAttribute("role")) === "alert",
+    `aria ${await box.getAttribute("aria-checked")} msg ${await msg.innerText().catch(() => "(none)")}`);
+  // 4) an UNSAVED 'Digest only' change locks the switch until it is saved (no misleading refusal)
+  await setDefaults({ digest_only_approval_mails: false });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await box.waitFor({ timeout: 20000 });
+  await page.getByTestId("digest-only-toggle").check();
+  const lockedAria = await box.getAttribute("aria-disabled");
+  await box.click({ force: true });
+  await sleep(1000);
+  ok("W1/S: while 'Digest only' has an unsaved change the switch is locked (aria-disabled) with a hint, and a click saves nothing",
+    lockedAria === "true" && /save .?digest only.? first/i.test(await page.locator("body").innerText()) && (await getDef())?.digest_enabled === true, `aria-disabled ${lockedAria}`);
+  await setDefaults({ digest_only_approval_mails: false });
   await ctx.close();
+  // leave the switch ON whatever happened above: later arms and sibling suites on the same DB tick the digest and
+  // read the digest-only fold (a failed check here once left it OFF and reddened M1 and C7)
+  await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $set: { digest_enabled: true, digest_only_approval_mails: false } });
   await setListDirect("");
   await wipeLocks();
 });

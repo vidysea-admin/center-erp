@@ -248,7 +248,8 @@ const RELEASE_NOTE_ARCHIVE_283 =
 // -356 note: the daily report mail has no table descriptions; Against target reads trainers as a headcount and students as new
 // ones each week, and gains an enrolment target (Umesh, 24 Nov). No number is quoted.
 // -357 note: an Admin, Defaults switch turns the 22:00 daily digest on or off; it stays on (Umesh, 3 Dec). No number is quoted.
-export const RELEASE = "2026.08.14-357";
+// -358 note: the -357 digest checkbox becomes an On/Off switch that saves on click (Umesh, 3 Dec). No number is quoted.
+export const RELEASE = "2026.08.14-358";
 const RELEASE_NOTE_ARCHIVE_318 =
   "-318 changes what you can see about someone who was dropped from a batch, and what the screen "  +
   "says when several things are done at once and some of them fail. "  +
@@ -320,6 +321,12 @@ const RELEASE_NOTE_ARCHIVE_321 =
 // planning tracker keeps batches waiting for results). Each was shown by the unit's own checks; the pass was recorded by the
 // checker. No number is quoted.
 export const RELEASE_NOTE_CURRENT =
+  "-358: in Admin, Defaults the daily digest setting is now an On/Off switch instead of a tick box, with Off on one side and On on the other. " +
+  "It is saved as soon as it is clicked, without the Save button, and a line next to it says it was saved. If the change is refused, for example while Digest only is on, the switch stays where it was and the reason is shown next to it. " +
+  "The switch is on; the mail, who receives it, the time and the days are unchanged.";
+
+// -358: the -357 note moved here unchanged when -358 became current.
+const RELEASE_NOTE_ARCHIVE_357 =
   "-357: Admin, Defaults has a new switch, Send the daily digest at 22:00 IST, ticked by default. " +
   "Switched off, the 22:00 daily report mail is not sent; the list of people who get it is kept, and Publish now on the Reports, Daily digest screen still sends. That screen says so while the switch is off. " +
   "The switch cannot be turned off while Digest only is on, and Digest only cannot be turned on while the switch is off, because the cost-approval mails would then reach nobody. " +
@@ -2443,6 +2450,8 @@ const RELEASE_NOTE_ARCHIVE =
   // -355: ARCHIVE_354 wired in here in the SAME bump that declared it, same discipline.
   // -356: ARCHIVE_355 wired in here in the SAME bump that declared it, same discipline.
   // -357: ARCHIVE_356 wired in here in the SAME bump that declared it, same discipline.
+  // -358: ARCHIVE_357 wired in here in the SAME bump that declared it, same discipline.
+  RELEASE_NOTE_ARCHIVE_357 + " " +
   RELEASE_NOTE_ARCHIVE_356 + " " +
   RELEASE_NOTE_ARCHIVE_355 + " " +
   RELEASE_NOTE_ARCHIVE_354 + " " +
