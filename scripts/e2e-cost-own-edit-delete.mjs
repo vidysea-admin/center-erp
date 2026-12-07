@@ -1281,6 +1281,19 @@ if (browser) {
     ok("ui: an own unpaid row offers Edit and Delete", (await rowOf("ui-approved").getByRole("button", { name: "Delete" }).count()) === 1 && (await rowOf("ui-approved").getByRole("button", { name: "Edit" }).count()) === 1);
   });
 
+  // 7 Dec 2026 meeting: "Approved by" over "Direct (Admin)" read as if someone had approved it.
+  await arm("ui (7 Dec): the column is headed 'Approval' and a row nobody approved says 'No approval taken'", async () => {
+    await rowOf("ui-direct").waitFor();
+    const heads = (await cardOf("Entries you entered").locator("th").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+    ok("ui (7 Dec): the own-entries table has an 'Approval' column and no 'Approved by' column",
+      heads.some((h) => h.replace(/[^A-Za-z ]/g, "").trim().toLowerCase() === "approval") && !heads.some((h) => /approved by/i.test(h)), JSON.stringify(heads));
+    const directText = (await rowOf("ui-direct").innerText()).replace(/\s+/g, " ");
+    ok("ui (7 Dec): the direct row says 'No approval taken', never 'Direct (...)'",
+      directText.includes("No approval taken") && !/Direct \(/.test(directText), directText);
+    const approvedText = (await rowOf("ui-approved").innerText()).replace(/\s+/g, " ");
+    ok("ui (7 Dec): the approved row still names its approver", approvedText.includes(approverName), approvedText);
+  });
+
   await arm("ui: delete of an approved entry shows the dialog with the approver, the date and the question", async () => {
     await rowOf("ui-approved").getByRole("button", { name: "Delete" }).click();
     await modal.waitFor();

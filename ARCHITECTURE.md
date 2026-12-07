@@ -544,11 +544,11 @@ goes out through `sendMail`, so `email_enabled` still decides whether anything l
 
 ### 3.0f "Who approved this cost, and did the same POST land twice?" — one function each (mtg-a3, meeting 2026-10-06, R5/R7/R9)
 
-**Approved by / Approved on** is `stampCostApprovals(entries)` in `lib/rules.ts` and nothing else. The Finance
+**Approval / Approval date** (screen and Excel headers; renamed from "Approved by / Approved on" in the 7 Dec 2026 meeting) is `stampCostApprovals(entries)` in `lib/rules.ts` and nothing else. The Finance
 register (`costRollup`), the Costs ledger (`GET /api/costs`) and the Excel export (which reads `costRollup`) all
 carry the stamp it writes (`approved_by`, `approved_by_id`, `approved_by_kind`, `approved_on`, `approved_basis`):
 the entry's `approval_request` -> that request's `decided_by` / `decided_at`; else `pre_approved_applied` ->
-"Pre-approved" (dated by the entry's `createdAt`); else "Direct (<poster's role>)" with no date. The filters
+"Pre-approved" (dated by the entry's `createdAt`); else "No approval taken" with no date (until 7 Dec 2026 it said "Direct (<poster's role>)", which read as an approval). The filters
 (`approved_by`, `approved_from`, `approved_to`, `payment_status`) are read by `parseCostFilters` and applied by
 `costRollup` / `filterCostsByApproval`; do not re-read them per route. **Idempotency**: a cost POST's
 `Idempotency-Key` header is scoped to the caller (`scopedIdempotencyKey` -> `"<user id>:<key>"`) and stored on the

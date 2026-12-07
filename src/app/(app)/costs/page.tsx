@@ -450,7 +450,7 @@ function CostsInner() {
                   { key: "category", label: "Category", render: (r: any) => r.category?.name },
                   { key: "amount", label: "Amount", render: (r: any) => `₹${(r.amount ?? 0).toLocaleString("en-IN")}` },
                   { key: "payment_status", label: "Payment", render: (r: any) => r.payment_status ?? "Not recorded" },
-                  { key: "approved_by", label: "Approved by", render: (r: any) => r.approved_by ?? "—" },
+                  { key: "approved_by", label: "Approval", render: (r: any) => r.approved_by ?? "—" },
                   { key: "batch", label: "Batch", mobile: false, render: (r: any) => r.batch?.code ?? "—" },
                   { key: "note", label: "Note", mobile: false },
                   {
@@ -520,19 +520,19 @@ function CostsInner() {
                   <option value="Paid">Paid</option>
                 </select>
               </label>
-              <label className="text-xs text-gray-500">Approved by
-                <select value={fApprover} onChange={(e) => setFilter("approved_by", e.target.value)} aria-label="Approved by filter"
+              <label className="text-xs text-gray-500">Approval
+                <select value={fApprover} onChange={(e) => setFilter("approved_by", e.target.value)} aria-label="Approval filter"
                   className="mt-1 block w-full min-w-0 max-w-[13rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm">
-                  <option value="">Anyone</option>
+                  <option value="">All</option>
                   {approverOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
-              <label className="text-xs text-gray-500">Approved from
-                <input type="date" value={fAppFrom} onChange={(e) => setFilter("approved_from", e.target.value)} aria-label="Approved from"
+              <label className="text-xs text-gray-500">Approval date from
+                <input type="date" value={fAppFrom} onChange={(e) => setFilter("approved_from", e.target.value)} aria-label="Approval date from"
                   className="mt-1 block w-full min-w-0 max-w-[10rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm" />
               </label>
-              <label className="text-xs text-gray-500">Approved to
-                <input type="date" value={fAppTo} onChange={(e) => setFilter("approved_to", e.target.value)} aria-label="Approved to"
+              <label className="text-xs text-gray-500">Approval date to
+                <input type="date" value={fAppTo} onChange={(e) => setFilter("approved_to", e.target.value)} aria-label="Approval date to"
                   className="mt-1 block w-full min-w-0 max-w-[10rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm" />
               </label>
               {ledgerQs && <Btn kind="ghost" onClick={() => router.push(`/costs${sp.get("tab") ? `?tab=${sp.get("tab")}` : ""}`, { scroll: false })}>Clear</Btn>}
@@ -550,8 +550,8 @@ function CostsInner() {
                 { key: "payment_status", label: "Payment", sortable: true, filterable: true, render: (r: any) => r.payment_status ?? "Not recorded" },
                 { key: "payment_ref", label: "Payment ref", mobile: false, render: (r: any) => r.payment_ref ?? "—" },
                 // mtg-a3 R5: from the same stamp as the Finance register and the Excel export.
-                { key: "approved_by", label: "Approved by", sortable: true, filterable: true, sortValue: (r: any) => r.approved_by ?? "", render: (r: any) => r.approved_by ?? "—" },
-                { key: "approved_on", label: "Approved on", sortable: true, mobile: false, sortValue: (r: any) => r.approved_on ? new Date(r.approved_on).getTime() : null, render: (r: any) => r.approved_on ? fmtDate(r.approved_on) : "—" },
+                { key: "approved_by", label: "Approval", sortable: true, filterable: true, sortValue: (r: any) => r.approved_by ?? "", render: (r: any) => r.approved_by ?? "—" },
+                { key: "approved_on", label: "Approval date", sortable: true, mobile: false, sortValue: (r: any) => r.approved_on ? new Date(r.approved_on).getTime() : null, render: (r: any) => r.approved_on ? fmtDate(r.approved_on) : "—" },
                 { key: "location", label: "Location", sortable: true, sortValue: (r: any) => r.location?.name, render: (r: any) => r.location?.name ?? "—" },
                 { key: "batch", label: "Batch", sortable: true, sortValue: (r: any) => r.batch?.code, render: (r: any) => r.batch?.code ?? "—" },
                 { key: "trainer", label: "Trainer", sortable: true, sortValue: (r: any) => r.trainer?.name, render: (r: any) => r.trainer?.name ?? "—" },

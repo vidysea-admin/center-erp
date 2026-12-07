@@ -264,19 +264,19 @@ function FinanceInner() {
             <option value="Paid">Paid</option>
           </select>
         </label>
-        <label className="text-xs text-gray-500">Approved by
-          <select value={f.approved_by} onChange={(e) => set("approved_by", e.target.value)} aria-label="Approved by filter"
+        <label className="text-xs text-gray-500">Approval
+          <select value={f.approved_by} onChange={(e) => set("approved_by", e.target.value)} aria-label="Approval filter"
             className="mt-1 block w-full min-w-0 max-w-[13rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm">
-            <option value="">Anyone</option>
+            <option value="">All</option>
             {(data?.approver_options ?? []).map((o: any) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>
-        <label className="text-xs text-gray-500">Approved from
-          <input type="date" value={f.approved_from} onChange={(e) => set("approved_from", e.target.value)} aria-label="Approved from"
+        <label className="text-xs text-gray-500">Approval date from
+          <input type="date" value={f.approved_from} onChange={(e) => set("approved_from", e.target.value)} aria-label="Approval date from"
             className="mt-1 block rounded-lg border border-gray-200 px-2 py-1.5 text-sm" />
         </label>
-        <label className="text-xs text-gray-500">Approved to
-          <input type="date" value={f.approved_to} onChange={(e) => set("approved_to", e.target.value)} aria-label="Approved to"
+        <label className="text-xs text-gray-500">Approval date to
+          <input type="date" value={f.approved_to} onChange={(e) => set("approved_to", e.target.value)} aria-label="Approval date to"
             className="mt-1 block rounded-lg border border-gray-200 px-2 py-1.5 text-sm" />
         </label>
         <label className="text-xs text-gray-500">Job role
@@ -556,9 +556,9 @@ function FinanceInner() {
             { key: "requested_amount", label: "Requested", sortable: true, sortValue: (r: any) => r.requested_amount ?? r.amount, render: (r: any) => r.requested_amount && Number(r.requested_amount) !== Number(r.amount) ? rupee(r.requested_amount) : <span className="text-gray-300">—</span> },
             { key: "pre_approved", label: "Pre-approved", minWidth: 160, render: (r: any) => r.pre_approved || <span className="text-gray-300">—</span> },
             // mtg-a3 R5: from the approval request's decided_by / decided_at (or "Pre-approved" /
-            // "Direct (<role>)" when nobody was asked) - the same stamp the ledger and the Excel carry.
-            { key: "approved_by", label: "Approved by", sortable: true, filterable: true, sortValue: (r: any) => r.approved_by ?? "", render: (r: any) => r.approved_by || <span className="text-gray-300">—</span> },
-            { key: "approved_on", label: "Approved on", sortable: true, sortValue: (r: any) => String(r.approved_on ?? ""), render: (r: any) => (r.approved_on ? fmtDT(r.approved_on) : <span className="text-gray-300">—</span>) },
+            // "No approval taken" when nobody was asked) - the same stamp the ledger and the Excel carry.
+            { key: "approved_by", label: "Approval", sortable: true, filterable: true, sortValue: (r: any) => r.approved_by ?? "", render: (r: any) => r.approved_by || <span className="text-gray-300">—</span> },
+            { key: "approved_on", label: "Approval date", sortable: true, sortValue: (r: any) => String(r.approved_on ?? ""), render: (r: any) => (r.approved_on ? fmtDT(r.approved_on) : <span className="text-gray-300">—</span>) },
             { key: "entered_by", label: "Entered by", sortable: true, filterable: true, render: (r: any) => r.entered_by },
             // QA-2483: omitted entirely rather than rendered blank for a finance.view-only reader,
             // so an 18-column table does not grow a nineteenth empty one for most of its audience.

@@ -98,8 +98,8 @@ export const GET = apiHandler(async (req: NextRequest) => {
       "Requested amount": r.requested_amount ?? r.amount,
       "Pre-approved": r.pre_approved ?? "—",
       // mtg-a3 R5: the same two columns as the screen, from the same costRollup stamp.
-      "Approved by": r.approved_by ?? "—",
-      "Approved on": r.approved_on ? istDayOf(new Date(r.approved_on)) : "—",
+      "Approval": r.approved_by ?? "—",
+      "Approval date": r.approved_on ? istDayOf(new Date(r.approved_on)) : "—",
     })),
   ), "cost entry register");
 

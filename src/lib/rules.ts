@@ -7645,13 +7645,14 @@ export type CostFilters = {
   payment_status?: string; approved_by?: string; approved_from?: string; approved_to?: string;
 };
 
-// mtg-a3 R5 (Umesh, 2026-10-06 meeting): "Approved by" and "Approved on" on the Finance register, the
+// mtg-a3 R5 (Umesh, 2026-10-06 meeting): "Approval" and "Approval date" (headers renamed from "Approved
+// by / Approved on" in the 7 Dec 2026 meeting) on the Finance register, the
 // Costs ledger and the Excel export - ONE function, so the three can never disagree. Derived from
 // stored data only, and each answer says which field it came from:
 //   - the entry has `approval_request`  -> that ApprovalRequest's `decided_by` / `decided_at`;
 //   - else `pre_approved_applied`        -> "Pre-approved" (the head's rule decided, at post time:
 //                                            the date is the entry's `createdAt`);
-//   - else                               -> "Direct (<role of entered_by>)": nobody approved it
+//   - else                               -> "No approval taken": nobody approved it
 //                                            (an Admin posting, or no approval rule on at the time);
 //                                            there is no approval date.
 export type CostApprovalKind = "approver" | "pre-approved" | "direct";
@@ -7710,9 +7711,6 @@ export async function stampCostApprovals(entries: any[]): Promise<void> {
     ? await ApprovalRequest.find({ _id: { $in: requestIds } }).select("decided_by decided_at").populate("decided_by", "name").lean<any[]>()
     : [];
   const requestById = new Map(requests.map((r) => [String(r._id), r]));
-  const directIds = [...new Set(entries.filter((e) => !e.approval_request && !e.pre_approved_applied).map((e) => idOf(e.entered_by)).filter(Boolean))];
-  const posters = directIds.length ? await User.find({ _id: { $in: directIds } }).select("role").lean<any[]>() : [];
-  const roleOf = new Map(posters.map((u) => [String(u._id), String(u.role ?? "")]));
   for (const e of entries) {
     if (e.approval_request) {
       const r = requestById.get(idOf(e.approval_request));
@@ -7728,9 +7726,10 @@ export async function stampCostApprovals(entries: any[]): Promise<void> {
       e.approved_on = e.createdAt ?? null;
       e.approved_basis = "pre_approved_applied";
     } else {
-      const role = roleOf.get(idOf(e.entered_by));
+      // 7 Dec 2026 meeting: "Direct (Admin)" under an "Approved by" header read as if someone had
+      // approved it. The cell now says plainly that nobody did; who posted it is in "Entered by".
       e.approved_by_kind = "direct" as CostApprovalKind;
-      e.approved_by = role ? `Direct (${role})` : "Direct";
+      e.approved_by = "No approval taken";
       e.approved_by_id = null;
       e.approved_on = null;
       e.approved_basis = "no approval_request, not pre_approved_applied";
@@ -7810,7 +7809,7 @@ export function costApproverOptions(entries: any[]): { value: string; label: str
   return [
     ...[...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)),
     { value: "pre-approved", label: "Pre-approved" },
-    { value: "direct", label: "Direct (no approval)" },
+    { value: "direct", label: "No approval taken" },
   ];
 }
 

@@ -1,4 +1,4 @@
-// mtg-a3 (Umesh, 2026-10-06 meeting) - R5 "Approved by / Approved on", R7 cost-POST idempotency,
+// mtg-a3 (Umesh, 2026-10-06 meeting) - R5 "Approval / Approval date" (named "Approved by / Approved on" until 7 Dec 2026), R7 cost-POST idempotency,
 // R9 payment-status filter.
 //
 // WHY THESE PINS ARE SHAPED THIS WAY. Everything this unit ships stays green under `tsc` and every
@@ -11,7 +11,7 @@
 // Each arm names the single guard it falsifies; the mutants in the evidence folder each break one
 // guard and must turn that arm red:
 //   join      - "approved by" is the approval request's decided_by, not the poster
-//   label     - Pre-approved / Direct (<role>) come from pre_approved_applied and the poster's role
+//   label     - Pre-approved comes from pre_approved_applied; a row nobody approved says "No approval taken" (7 Dec 2026)
 //   unique    - the unique sparse index on idempotency_key
 //   race      - E11000 from the index is turned into a replay of the winner, not an error
 //   user      - the key is scoped to the caller
@@ -413,7 +413,7 @@ if (formulaId) {
   ok("R7 formula: a repeat returns the first result", again.status === 201 && String(again.data?.item?._id) === String(first.data?.item?._id), `got ${again.status}`);
 }
 
-// ======================================================= R5 - approved by / approved on
+// ======================================================= R5 - approval / approval date
 const rows5 = {};
 {
   // approval-backed (parked above, approved by approverB)
@@ -491,11 +491,11 @@ const rows5 = {};
   ok("R5 label: ...with the posting time as its date, and the field cited",
     !!lPre?.approved_on && String(lPre?.approved_basis).includes("pre_approved_applied"), JSON.stringify({ on: lPre?.approved_on, basis: lPre?.approved_basis }));
   const lDA = L(`${TAG}-direct-admin`), lDO = L(`${TAG}-direct-ops`);
-  ok("R5 label: an Admin's direct posting shows 'Direct (Admin)' and has no approval date",
-    lDA?.approved_by === "Direct (Admin)" && lDA?.approved_on === null && G(`${TAG}-direct-admin`)?.approved_by === "Direct (Admin)",
+  ok("R5 label (7 Dec): an Admin's direct posting says 'No approval taken' and has no approval date",
+    lDA?.approved_by === "No approval taken" && lDA?.approved_on === null && G(`${TAG}-direct-admin`)?.approved_by === "No approval taken",
     JSON.stringify({ by: lDA?.approved_by, on: lDA?.approved_on }));
-  ok("R5 label: an Operations direct posting says 'Direct (Operations)' - the label follows the POSTER's role, it is not a constant",
-    lDO?.approved_by === "Direct (Operations)" && G(`${TAG}-direct-ops`)?.approved_by === "Direct (Operations)", String(lDO?.approved_by));
+  ok("R5 label (7 Dec): an Operations direct posting also says 'No approval taken' - the cell never names a role, so it cannot read as an approval",
+    lDO?.approved_by === "No approval taken" && lDO?.approved_on === null && G(`${TAG}-direct-ops`)?.approved_by === "No approval taken", String(lDO?.approved_by));
 
   // ledger == register == Excel
   const xl = XLSX.read((await reqBuffer(admin, "/api/reports/costs/export")).data, { type: "buffer" });
@@ -504,11 +504,11 @@ const rows5 = {};
   const ymd = (d) => (d ? new Date(new Date(d).getTime() + 330 * 60_000).toISOString().slice(0, 10) : "—"); // IST day, like the export
   const same = [rows5.approver.note, rows5.pre.note, `${TAG}-direct-admin`, `${TAG}-direct-ops`].every((n) => {
     const l = L(n), g = G(n), x = xl_(n);
-    return !!l && !!g && !!x && l.approved_by === g.approved_by && g.approved_by === x["Approved by"]
-      && ymd(l.approved_on) === ymd(g.approved_on) && ymd(g.approved_on) === x["Approved on"];
+    return !!l && !!g && !!x && l.approved_by === g.approved_by && g.approved_by === x["Approval"]
+      && ymd(l.approved_on) === ymd(g.approved_on) && ymd(g.approved_on) === x["Approval date"];
   });
-  ok("R5 one function: ledger, register and Excel export carry the SAME 'Approved by' and 'Approved on' for every kind of row", same,
-    JSON.stringify([rows5.approver.note, `${TAG}-direct-ops`].map((n) => ({ l: L(n)?.approved_by, g: G(n)?.approved_by, x: xl_(n)?.["Approved by"], xo: xl_(n)?.["Approved on"] }))));
+  ok("R5 one function: ledger, register and Excel export carry the SAME 'Approval' and 'Approval date' for every kind of row", same,
+    JSON.stringify([rows5.approver.note, `${TAG}-direct-ops`].map((n) => ({ l: L(n)?.approved_by, g: G(n)?.approved_by, x: xl_(n)?.["Approval"], xo: xl_(n)?.["Approval date"] }))));
 
   // ---- filters (ledger + register)
   const mine = (list) => list.filter((r) => String(r.note ?? "").startsWith(TAG));
@@ -527,8 +527,9 @@ const rows5 = {};
   ok("R5 filter: approved_by=pre-approved keeps only pre-approved rows", bPre.length >= 1 && bPre.every((r) => r.approved_by_kind === "pre-approved") && bPre.some((r) => r.note === rows5.pre.note));
   ok("R5 filter: approved_by=direct keeps only direct rows, and not the approver's", bDir.length >= 4 && bDir.every((r) => r.approved_by_kind === "direct") && !bDir.some((r) => r.note === rows5.approver.note));
   const opts = (await req(admin, "GET", "/api/costs")).data?.approver_options ?? [];
-  ok("R5 filter: the drop-down lists the real approver by name, plus Pre-approved and Direct",
-    opts.some((o) => o.value === String(approverB.id) && o.label === approverName) && opts.some((o) => o.value === "pre-approved") && opts.some((o) => o.value === "direct"), JSON.stringify(opts.slice(0, 5)));
+  ok("R5 filter: the drop-down lists the real approver by name, plus Pre-approved and No approval taken",
+    opts.some((o) => o.value === String(approverB.id) && o.label === approverName) && opts.some((o) => o.value === "pre-approved" && o.label === "Pre-approved")
+      && opts.some((o) => o.value === "direct" && o.label === "No approval taken") && !opts.some((o) => /^Direct/.test(String(o.label))), JSON.stringify(opts.slice(0, 5)));
   const inDay = await fl(`approved_by=${approverB.id}&approved_from=${day}&approved_to=${day}`);
   const after = await fl(`approved_by=${approverB.id}&approved_from=${dayShift(day, 1)}`);
   const before = await fl(`approved_by=${approverB.id}&approved_to=${dayShift(day, -1)}`);
@@ -540,7 +541,7 @@ const rows5 = {};
   ok("R5 filter: a nonsense approver is refused (400), not silently ignored", bad.status === 400, `got ${bad.status}`);
   const xf = XLSX.read((await reqBuffer(admin, `/api/reports/costs/export?approved_by=${approverB.id}`)).data, { type: "buffer" });
   const xfRows = XLSX.utils.sheet_to_json(xf.Sheets["cost entry register"]);
-  ok("R5 filter: the Excel export honours the same filter", xfRows.length > 0 && xfRows.every((r) => r["Approved by"] === approverName), `n=${xfRows.length}`);
+  ok("R5 filter: the Excel export honours the same filter", xfRows.length > 0 && xfRows.every((r) => r["Approval"] === approverName), `n=${xfRows.length}`);
 
   // ---- permissions / masking unchanged
   const doors = await Promise.all([
@@ -606,7 +607,7 @@ const rows5 = {};
   await rawApprovals.updateOne({ _id: new ObjectId(parkedA.requestId) }, { $set: { decided_at: new Date("2026-09-08T20:00:00Z") } });
   const xi = XLSX.read((await reqBuffer(admin, "/api/reports/costs/export")).data, { type: "buffer" });
   const xir = XLSX.utils.sheet_to_json(xi.Sheets["cost entry register"]).find((r) => r.Description === `${TAG}-park`);
-  ok("R5 export: 'Approved on' is the IST day (decided 20:00 UTC on the 8th reads 2026-09-09)", xir?.["Approved on"] === "2026-09-09", String(xir?.["Approved on"]));
+  ok("R5 export: 'Approval date' is the IST day (decided 20:00 UTC on the 8th reads 2026-09-09)", xir?.["Approval date"] === "2026-09-09", String(xir?.["Approval date"]));
 
   // GET /api/costs?location= intersects the caller's scope
   const scopedV = await mkUser(`Scoped viewer2 ${stamp}`, `zz.a3.scoped2.${stamp}@vidysea-test.local`, "Location", ["finance.view"], [ownLoc._id]);
@@ -760,7 +761,7 @@ const rows5 = {};
         const registerRows = register.map((r) => JSON.stringify([
           r.note, r.amount, new Date(r.entry_date).toISOString().slice(0, 10), r.approved_on ? istDay(r.approved_on) : "—",
         ])).sort();
-        const excelRows = xRows.map((r) => JSON.stringify([r.Description, r.Amount, r.Date, r["Approved on"]])).sort();
+        const excelRows = xRows.map((r) => JSON.stringify([r.Description, r.Amount, r.Date, r["Approval date"]])).sort();
         ok(`calendar leap-day: Finance and Excel ${test.query} have identical rows, dates and amounts; Finance totals tie`,
           JSON.stringify(registerRows) === JSON.stringify(excelRows) && finance.data?.totals?.entries === register.length
             && finance.data?.totals?.actual === register.reduce((sum, r) => sum + r.amount, 0), `finance=${register.length} excel=${xRows.length}`);
