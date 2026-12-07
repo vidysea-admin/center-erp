@@ -595,10 +595,22 @@ const rows5 = {};
     `own paid=${ownPaidIds.length} pend=${ownPendIds.length} own paid-or-pending in the unfiltered register=${ownAll.length}`);
   const bp = await req(admin, "GET", "/api/costs?payment_status=Settled");
   ok("R9 filter: an unknown payment status is refused (400), not silently ignored", bp.status === 400, `got ${bp.status}`);
+  ok("R9 label (7 Dec): the refusal names the words on screen ('Not paid'), not 'Payment Pending'",
+    /Not paid/.test(String(bp.data?.error)) && !/Payment Pending/.test(String(bp.data?.error)), String(bp.data?.error));
+  const lNotPaid = (await req(admin, "GET", "/api/costs?payment_status=Not%20paid"));
+  ok("R9 label (7 Dec): a link typed with the screen word (?payment_status=Not paid) gives the same rows as Payment Pending",
+    lNotPaid.status === 200 && JSON.stringify(mine(lNotPaid.data?.items ?? []).map((r) => String(r._id)).sort()) === JSON.stringify(lPend.map((r) => String(r._id)).sort()),
+    `status ${lNotPaid.status} n=${mine(lNotPaid.data?.items ?? []).length} pend=${lPend.length}`);
   const xp = XLSX.read((await reqBuffer(admin, "/api/reports/costs/export?payment_status=Paid")).data, { type: "buffer" });
   const xpRows = XLSX.utils.sheet_to_json(xp.Sheets["cost entry register"]);
   ok("R9 filter: the Excel export honours payment_status", xpRows.length === gPaid.register.length && xpRows.every((r) => r["Payment status"] === "Paid"), `x=${xpRows.length} g=${gPaid.register.length}`);
   ok("R9 filter: variance/budget go to '—' under a payment filter, as for every other narrowing filter", gPaid.totals.budget_comparable === false);
+  // 7 Dec 2026: the stored value stays "Payment Pending" (the API filter still takes it), but the Excel says "Not paid".
+  const xn = XLSX.read((await reqBuffer(admin, "/api/reports/costs/export?payment_status=Payment%20Pending")).data, { type: "buffer" });
+  const xnRows = XLSX.utils.sheet_to_json(xn.Sheets["cost entry register"]);
+  ok("R9 label (7 Dec): the Excel export writes an unpaid cost as 'Not paid', never 'Payment Pending'",
+    xnRows.length === gPend.register.length && xnRows.length > 0 && xnRows.every((r) => r["Payment status"] === "Not paid"),
+    `x=${xnRows.length} g=${gPend.register.length} ${JSON.stringify([...new Set(xnRows.map((r) => r["Payment status"]))])}`);
 }
 
 // ======================================================= review fixes (senior-software-engineer, mtg-a3)

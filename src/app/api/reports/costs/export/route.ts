@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, locationFilter } from "@/lib/authz";
 import { requireFinance } from "@/lib/permissions";
+import { paymentStatusLabel } from "@/lib/user-copy";
 import { COST_FILTER_KEYS, COST_LABELS, costRollup, istDayOf, parseCostFilters, type CostFilters } from "@/lib/rules";
 
 // QA-1830 — the finance dashboard as an .xlsx, carrying THE SAME NUMBERS as the screen because it
@@ -92,7 +93,7 @@ export const GET = apiHandler(async (req: NextRequest) => {
       // export was fixed one cycle late for exactly this reason (QA-1959) - the producer changed
       // and the consumer did not, so the file and the screen disagreed about one number.
       "Paid to": r.vendor_payee ?? "—", "Voucher no": r.voucher_no ?? "—",
-      "Paid how": r.payment_mode ?? "—", "Payment status": r.payment_status ?? "Not recorded",
+      "Paid how": r.payment_mode ?? "—", "Payment status": paymentStatusLabel(r.payment_status),
       "Paid on": r.paid_on ? new Date(r.paid_on).toISOString().slice(0, 10) : "—",
       "Payment reference": r.payment_ref ?? "—",
       "Requested amount": r.requested_amount ?? r.amount,

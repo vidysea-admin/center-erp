@@ -3,6 +3,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, fmtDT, offerable } from "@/lib/client";
 import { BASE_PATH } from "@/lib/base-path";
+import { paymentStatusLabel } from "@/lib/user-copy";
 import { Btn, costHeadApprovalNote, DataTable, ErrorBanner, useOwnCostActions, ownCostActionable, WithdrawRequestButton } from "@/components/ui";
 import { usePerms } from "@/components/shell";
 import { useSession } from "next-auth/react";
@@ -260,7 +261,7 @@ function FinanceInner() {
           <select value={f.payment_status} onChange={(e) => set("payment_status", e.target.value)} aria-label="Payment status filter"
             className="mt-1 block w-full min-w-0 max-w-[13rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm">
             <option value="">Any</option>
-            <option value="Payment Pending">Payment Pending</option>
+            <option value="Payment Pending">{paymentStatusLabel("Payment Pending")}</option>
             <option value="Paid">Paid</option>
           </select>
         </label>
@@ -550,7 +551,7 @@ function FinanceInner() {
             { key: "vendor_payee", label: "Paid to", sortable: true, filterable: true, render: (r: any) => r.vendor_payee || <span className="text-gray-300">—</span> },
             { key: "voucher_no", label: "Voucher no", sortable: true, filterable: true, render: (r: any) => r.voucher_no || <span className="text-gray-300">—</span> },
             { key: "payment_mode", label: "Paid how", sortable: true, filterable: true, render: (r: any) => r.payment_mode || <span className="text-gray-300">—</span> },
-            { key: "payment_status", label: "Payment status", sortable: true, filterable: true, render: (r: any) => r.payment_status || <span className="text-gray-300">Not recorded</span> },
+            { key: "payment_status", label: "Payment status", sortable: true, filterable: true, sortValue: (r: any) => (r.payment_status ? paymentStatusLabel(r.payment_status) : undefined), filterText: (r: any) => (r.payment_status ? paymentStatusLabel(r.payment_status) : ""), render: (r: any) => (r.payment_status ? paymentStatusLabel(r.payment_status) : <span className="text-gray-300">Not recorded</span>) },
             { key: "paid_on", label: "Paid on", sortable: true, render: (r: any) => r.paid_on ? String(r.paid_on).slice(0, 10) : <span className="text-gray-300">—</span> },
             { key: "payment_ref", label: "Payment ref", sortable: true, filterable: true, render: (r: any) => r.payment_ref || <span className="text-gray-300">—</span> },
             { key: "requested_amount", label: "Requested", sortable: true, sortValue: (r: any) => r.requested_amount ?? r.amount, render: (r: any) => r.requested_amount && Number(r.requested_amount) !== Number(r.amount) ? rupee(r.requested_amount) : <span className="text-gray-300">—</span> },

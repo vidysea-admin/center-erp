@@ -7,6 +7,7 @@ import { Btn, Chip, DataTable, ErrorBanner, Field, Section, Tabs, inputCls, Cost
 import { usePerms } from "@/components/shell";
 import { Activity } from "@/components/activity";
 import { uploadWithRetry } from "@/lib/upload";
+import { paymentStatusLabel } from "@/lib/user-copy";
 
 function CostsInner() {
   const sp = useSearchParams();
@@ -449,7 +450,7 @@ function CostsInner() {
                   { key: "entry_date", label: "Date", sortable: true, sortValue: (r: any) => r.entry_date ? new Date(r.entry_date).getTime() : null, render: (r: any) => fmtDate(r.entry_date) },
                   { key: "category", label: "Category", render: (r: any) => r.category?.name },
                   { key: "amount", label: "Amount", render: (r: any) => `₹${(r.amount ?? 0).toLocaleString("en-IN")}` },
-                  { key: "payment_status", label: "Payment", render: (r: any) => r.payment_status ?? "Not recorded" },
+                  { key: "payment_status", label: "Payment", filterText: (r: any) => paymentStatusLabel(r.payment_status), render: (r: any) => paymentStatusLabel(r.payment_status) },
                   { key: "approved_by", label: "Approval", render: (r: any) => r.approved_by ?? "—" },
                   { key: "batch", label: "Batch", mobile: false, render: (r: any) => r.batch?.code ?? "—" },
                   { key: "note", label: "Note", mobile: false },
@@ -516,7 +517,7 @@ function CostsInner() {
                 <select value={fPay} onChange={(e) => setFilter("payment_status", e.target.value)} aria-label="Payment status filter"
                   className="mt-1 block w-full min-w-0 max-w-[13rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm">
                   <option value="">Any</option>
-                  <option value="Payment Pending">Payment Pending</option>
+                  <option value="Payment Pending">{paymentStatusLabel("Payment Pending")}</option>
                   <option value="Paid">Paid</option>
                 </select>
               </label>
@@ -547,7 +548,7 @@ function CostsInner() {
                 { key: "category", label: "Category", sortable: true, sortValue: (r: any) => r.category?.name, render: (r: any) => `${r.category?.name ?? ""}${costHeadApprovalNote(r.category)}` },
                 { key: "amount", label: "Amount", sortable: true, render: (r: any) => `₹${(r.amount ?? 0).toLocaleString("en-IN")}` },
                 { key: "requested_amount", label: "Requested", sortable: true, render: (r: any) => r.requested_amount && Number(r.requested_amount) !== Number(r.amount) ? `₹${Number(r.requested_amount).toLocaleString("en-IN")}` : "—" },
-                { key: "payment_status", label: "Payment", sortable: true, filterable: true, render: (r: any) => r.payment_status ?? "Not recorded" },
+                { key: "payment_status", label: "Payment", sortable: true, filterable: true, sortValue: (r: any) => (r.payment_status ? paymentStatusLabel(r.payment_status) : undefined), filterText: (r: any) => paymentStatusLabel(r.payment_status), render: (r: any) => paymentStatusLabel(r.payment_status) },
                 { key: "payment_ref", label: "Payment ref", mobile: false, render: (r: any) => r.payment_ref ?? "—" },
                 // mtg-a3 R5: from the same stamp as the Finance register and the Excel export.
                 { key: "approved_by", label: "Approval", sortable: true, filterable: true, sortValue: (r: any) => r.approved_by ?? "", render: (r: any) => r.approved_by ?? "—" },

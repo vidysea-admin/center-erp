@@ -7687,8 +7687,11 @@ export function parseCostFilters(sp: URLSearchParams, keys: readonly (keyof Cost
   if (filters.category && !/^[0-9a-f]{24}$/i.test(filters.category)) {
     throw new HttpError(400, "Choose a cost head from the list.");
   }
+  // 7 Dec 2026: screens say "Not paid" for the stored "Payment Pending" (paymentStatusLabel), so a link
+  // typed with the word a person sees is read as the stored value rather than refused.
+  if (filters.payment_status && filters.payment_status.trim().toLowerCase() === "not paid") filters.payment_status = "Payment Pending";
   if (filters.payment_status && !(COST_PAYMENT_FILTERS as readonly string[]).includes(filters.payment_status)) {
-    throw new HttpError(400, "Payment status must be Payment Pending or Paid.");
+    throw new HttpError(400, "Payment status must be Not paid or Paid.");
   }
   if (filters.approved_by && !["pre-approved", "direct"].includes(filters.approved_by) && !Types.ObjectId.isValid(filters.approved_by)) {
     throw new HttpError(400, "Choose an approver from the list.");

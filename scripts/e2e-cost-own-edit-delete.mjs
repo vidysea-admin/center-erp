@@ -1292,6 +1292,8 @@ if (browser) {
       directText.includes("No approval taken") && !/Direct \(/.test(directText), directText);
     const approvedText = (await rowOf("ui-approved").innerText()).replace(/\s+/g, " ");
     ok("ui (7 Dec): the approved row still names its approver", approvedText.includes(approverName), approvedText);
+    ok("ui (7 Dec): an unpaid row reads 'Not paid', never 'Payment Pending'",
+      directText.includes("Not paid") && !/Payment Pending/i.test(directText), directText);
   });
 
   await arm("ui: delete of an approved entry shows the dialog with the approver, the date and the question", async () => {
@@ -1399,6 +1401,23 @@ if (browser) {
   await apage.locator('button[type="submit"], button:has-text("Sign in"), button:has-text("Log in")').first().click();
   await apage.waitForURL((u) => !/login/i.test(String(u)), { timeout: 30000 }).catch(() => {});
   ok("[precondition] the approver is logged in in a second browser", !/login/i.test(apage.url()), apage.url());
+
+  // 7 Dec 2026: the finance view's payment filter and its ledger read "Not paid"; the query value stays "Payment Pending".
+  await arm("ui (7 Dec): the finance ledger and its payment filter say 'Not paid'", async () => {
+    const npId = await mkDirect(uiCreator, "ui-notpaid", { amount: 643 });
+    ok("[precondition] a fresh unpaid entry exists for the ledger check", !!npId && (await raw(npId))?.payment_status === "Payment Pending");
+    await apage.goto(BASE + "/costs", { waitUntil: "domcontentloaded" });
+    const sel = apage.locator('select[aria-label="Payment status filter"]');
+    await sel.waitFor();
+    const payOpts = (await sel.locator("option").allInnerTexts()).map((t) => t.trim());
+    ok("ui (7 Dec): the payment filter offers 'Not paid' and 'Paid', not 'Payment Pending'",
+      payOpts.includes("Not paid") && payOpts.includes("Paid") && !payOpts.some((o) => /Payment Pending/i.test(o)), JSON.stringify(payOpts));
+    const ledger = apage.getByRole("heading", { name: /^All cost entries/, level: 3 }).locator("..").locator("..").locator("tbody");
+    await ledger.first().waitFor();
+    const t = (await ledger.allInnerTexts()).join(" ").replace(/\s+/g, " ");
+    ok("ui (7 Dec): the finance ledger shows unpaid rows as 'Not paid' and nowhere 'Payment Pending'",
+      t.includes("Not paid") && !/Payment Pending/i.test(t), t.slice(0, 300));
+  });
 
   // -352: an unpaid row opened for editing showed TODAY as its Payment date. Plain Save never wrote it
   // (the PATCH whitelist leaves paid_on out), but the form claimed a payment that had not happened.

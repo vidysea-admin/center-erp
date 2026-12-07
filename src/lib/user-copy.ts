@@ -45,3 +45,12 @@ export function plain(msg: string): string {
     // Sentence case — but never on a field name the message is quoting: left_on, days[], rows[].
     .replace(/^[a-z](?![a-z0-9]*(?:_|\[\]))/, (c) => c.toUpperCase());
 }
+
+// 7 Dec 2026 meeting: "Payment Pending" beside an approver's name read as a clash ("approved but
+// pending?"). What is stored and what the API filters take stays "Payment Pending" (COST_PAYMENT_STATUS
+// in models/index.ts); only the words a person reads change. The ONE place that turns the stored
+// value into those words, for the Costs and Finance screens and the cost Excel export alike.
+export function paymentStatusLabel(status: string | null | undefined): string {
+  if (status === "Payment Pending") return "Not paid";
+  return status || "Not recorded";
+}

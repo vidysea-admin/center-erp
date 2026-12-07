@@ -548,7 +548,7 @@ goes out through `sendMail`, so `email_enabled` still decides whether anything l
 register (`costRollup`), the Costs ledger (`GET /api/costs`) and the Excel export (which reads `costRollup`) all
 carry the stamp it writes (`approved_by`, `approved_by_id`, `approved_by_kind`, `approved_on`, `approved_basis`):
 the entry's `approval_request` -> that request's `decided_by` / `decided_at`; else `pre_approved_applied` ->
-"Pre-approved" (dated by the entry's `createdAt`); else "No approval taken" with no date (until 7 Dec 2026 it said "Direct (<poster's role>)", which read as an approval). The filters
+"Pre-approved" (dated by the entry's `createdAt`); else "No approval taken" with no date (until 7 Dec 2026 it said "Direct (<poster's role>)", which read as an approval). **Payment status words**: the stored value stays "Payment Pending" / "Paid" (`COST_PAYMENT_STATUS`), but every screen and the Excel show it through `paymentStatusLabel` in `lib/user-copy.ts` ("Not paid" since 7 Dec 2026); never render `payment_status` raw. The filters
 (`approved_by`, `approved_from`, `approved_to`, `payment_status`) are read by `parseCostFilters` and applied by
 `costRollup` / `filterCostsByApproval`; do not re-read them per route. **Idempotency**: a cost POST's
 `Idempotency-Key` header is scoped to the caller (`scopedIdempotencyKey` -> `"<user id>:<key>"`) and stored on the
