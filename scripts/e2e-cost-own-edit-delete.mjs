@@ -30,6 +30,7 @@
 import { requireLocalBase, requireSafeDb } from "./db-guard.mjs";
 import { MongoClient, ObjectId } from "mongodb";
 import * as XLSX from "xlsx";
+import { withCostBill } from "./e2e-lib.mjs";
 
 const BASE = requireLocalBase("e2e-cost-own-edit-delete", process.env.BASE_URL || "http://localhost:3000/erp");
 let pass = 0, fail = 0;
@@ -48,6 +49,7 @@ async function login(email, password) {
   return session ? [csrfCookie, session].join("; ") : null;
 }
 async function req(cookie, method, p, body, headers = {}) {
+  body = await withCostBill(cookie, method, p, body, BASE); // #11: a cost needs a bill
   const res = await fetch(BASE + p, {
     method, headers: { "Content-Type": "application/json", cookie, ...headers },
     body: body ? JSON.stringify(body) : undefined,

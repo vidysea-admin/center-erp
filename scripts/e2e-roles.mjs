@@ -12,6 +12,7 @@ import { requireLocalBase, requireSafeDb } from "./db-guard.mjs";
 // QA-2280: the QA-2250 arm reads BATCH_STATUS out of the model rather than hand-typing the list
 // beside a comment claiming it is complete. Read-only, and it reads the copy this suite runs in.
 import fs from "node:fs";
+import { withCostBill } from "./e2e-lib.mjs";
 const BASE = requireLocalBase("e2e-roles", process.env.BASE_URL || "http://localhost:3000/erp");
 let pass = 0, fail = 0, skipped = 0;
 // A pin whose fixture another suite makes (e2e.mjs runs first in the wall) is SKIPPED, loudly, only when the runner
@@ -37,6 +38,7 @@ async function login(email, password) {
 }
 
 async function req(cookie, method, path, body) {
+  body = await withCostBill(cookie, method, path, body, BASE); // #11: a cost needs a bill
   const res = await fetch(BASE + path, {
     method, headers: { "Content-Type": "application/json", cookie },
     body: body ? JSON.stringify(body) : undefined,

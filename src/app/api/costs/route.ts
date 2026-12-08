@@ -291,7 +291,7 @@ async function postCostEntry(user: Awaited<ReturnType<typeof requireUser>>, body
     vendor_payee: body.vendor_payee || undefined,
     voucher_no: body.voucher_no || undefined,
     payment_mode: body.payment_mode || undefined,
-    // -353: the bill, already checked and normalised by validateCostEntryInput (absent = no bill).
+    // -353 / #11: the bill, already checked and normalised by validateCostEntryInput (required since #11, so always here).
     ...(Array.isArray(body.bill_files) && body.bill_files.length ? { bill_files: body.bill_files } : {}),
     _audit_events: [createdEvent(costEntryId)],
     entered_by: new Types.ObjectId(String(user.id)),

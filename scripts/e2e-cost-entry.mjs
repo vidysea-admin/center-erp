@@ -14,7 +14,7 @@
 import { requireLocalBase } from "./db-guard.mjs";
 // QA-2449: the shared bare-digit leak detector, so this pin and every future live check hunt the
 // same shape instead of each re-deriving a regex that a correct partial fix can blind.
-import { bareFigures } from "./e2e-lib.mjs";
+import { bareFigures, withCostBill, attachCostBill } from "./e2e-lib.mjs";
 import { MongoClient, ObjectId } from "mongodb";
 import * as XLSX from "xlsx";
 import { readFileSync } from "node:fs";
@@ -118,6 +118,7 @@ async function login(email, password) {
   return session ? [csrfCookie, session].join("; ") : null;
 }
 async function req(cookie, method, p, body) {
+  body = await withCostBill(cookie, method, p, body, BASE); // #11: a cost needs a bill
   const res = await fetch(BASE + p, { method, headers: { "Content-Type": "application/json", cookie }, body: body ? JSON.stringify(body) : undefined });
   return { status: res.status, data: await res.json().catch(() => ({})) };
 }
@@ -3442,6 +3443,7 @@ for (const variant of ["ordinary", "mark_paid"]) {
           await p.locator("label", { hasText: /^Location/ }).locator("select").first().selectOption({ index: 1 });
           await p.locator("label", { hasText: /^Amount/ }).locator("input").fill(String(amount));
           await p.locator("label", { hasText: /^Description/ }).locator("input").fill(note);
+          await attachCostBill(p); // #11: a new cost needs its bill, so the Add assertions below test the HEAD rule, not a missing bill
         };
         const addBtn = (p) => p.getByRole("button", { name: /^Add$/ });
         const waitHead = async (name) => {

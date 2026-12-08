@@ -8,7 +8,7 @@ import {
   LocationTarget, MeetingNote, Notification, Program, PublicToken, Room, Scheme, SheetChange, SLOT_OCCUPANT_FIELDS, SyncSource, TRAINER_PIPELINE, TRAINER_UNAVAILABLE_REASON, Trainer, TrainerDocument, TrainerRequest, User, WeeklyTarget,
   COST_PAYMENT_MODE, StoredFile,
 } from "@/models";
-import { isBareOtherHeadName, OTHER_HEAD_NEEDS_NAME } from "@/lib/validate";
+import { isBareOtherHeadName, OTHER_HEAD_NEEDS_NAME, COST_BILL_MAX, COST_BILL_REQUIRED } from "@/lib/validate";
 import { audit, auditDiff } from "@/lib/audit";
 import { BATCH_STATUS_LABEL, batchStatusLabel, currentStageOf, fmtDay, HOLDS_PERSON, hasRecordedResult, isCertificateSettled, isFreshCandidate, JOURNEY_TAGS, journeyOf, reenrolEligibleFrom } from "@/lib/candidate-journey";
 import type { TargetRecon } from "@/lib/sync"; // QA-1263: the shape is sync.ts's, declared once
@@ -3650,16 +3650,21 @@ export async function validateCostEntryInput(user: SessionUser, body: Record<str
   if (body.location) assertLocationInScope(user, String(body.location));
   if (body.batch) await assertBatchInScope(user, String(body.batch));
   if (body.trainer) await assertTrainerInScope(user, String(body.trainer));
-  // -353: the bill, optional. Normalised in place (a clean list, or the key removed) so what parks is what was checked.
+  // -353 / #11: the bill, REQUIRED (1 to COST_BILL_MAX). Normalised in place to a clean list so what parks is what
+  // was checked. Both doors (POST /api/costs and the raiser's edit of a waiting entry) come through here, for every
+  // role. System-made rows (the auto TOT cost, the replay on approval) do not, so they are unaffected.
   const bills = await validateBillFiles(user, body.bill_files, opts.selfRequestId);
-  if (bills.length) body.bill_files = bills; else delete body.bill_files;
+  if (!bills.length) throw new HttpError(400, COST_BILL_REQUIRED);
+  body.bill_files = bills;
 }
 
-// -353 (Umesh, 12 Nov): a cost entry's bill - photo or PDF - OPTIONAL, at most COST_BILL_MAX, attached only BEFORE
-// approval. Each must be one of OUR stored files (the URL /api/upload returned), ready, uploaded by the person
+// -353 (Umesh, 12 Nov): a cost entry's bill - photo or PDF - attached only BEFORE approval.
+// #11 (Shubhi ma'am's 7 Dec requirement; Umesh 8 Dec: every role, Admin and Finance included): the bill is now
+// MANDATORY on a new cost entry, and at most COST_BILL_MAX (3, was 5). Entries already waiting without one can still
+// be decided; editing one means adding a bill. Approved ledger rows are not touched.
+// Each must be one of OUR stored files (the URL /api/upload returned), ready, uploaded by the person
 // entering the cost (a guessed name of someone else's file is refused), and not already on another cost entry or
 // on another waiting request. `selfRequestId` lets the raiser's edit of a waiting request keep its own bills.
-export const COST_BILL_MAX = 5;
 export const COST_BILL_EXT = ["pdf", "jpg", "jpeg", "png", "webp", "heic", "heif"] as const;
 const BILL_URL = new RegExp(`^${BASE_PATH}/api/files/([a-f0-9]{32}[.](?:${COST_BILL_EXT.join("|")}))$`);
 export async function validateBillFiles(user: SessionUser, raw: unknown, selfRequestId?: unknown): Promise<string[]> {

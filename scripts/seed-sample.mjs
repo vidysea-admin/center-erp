@@ -3,11 +3,13 @@
 // Idempotent: aborts if JPR03 already exists.
 import mongoose from "mongoose";
 import { requireSafeDb, requireLocalBase } from "./db-guard.mjs";
+import { withCostBill } from "./e2e-lib.mjs";
 
 const BASE = requireLocalBase("seed-sample", process.env.BASE_URL || "http://localhost:3000/erp");
 let cookie = "";
 
 async function req(method, path, body) {
+  body = await withCostBill(cookie, method, path, body, BASE); // #11: a cost needs a bill
   const res = await fetch(BASE + path, {
     method,
     headers: { "Content-Type": "application/json", cookie },

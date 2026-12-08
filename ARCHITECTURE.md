@@ -629,9 +629,16 @@ same function `requireApproval` uses when the request is raised (pulled out of i
 audience and the masking cannot drift between "raised" and "updated". A cost-EDIT request (`payload.kind`)
 is not editable here: it is withdrawn and the ledger row edited again.
 
-**Bills (-353, Umesh 12 Nov: optional, only before approval).** `CostEntry.bill_files` is a list of
-`/erp/api/files/<32hex>.<ext>` URLs. `validateBillFiles` (inside `validateCostEntryInput`, so both doors) takes at most
-`COST_BILL_MAX` = 5, each a ready `StoredFile` uploaded by the same user and not already on a ledger row or another
+**Bills (-353, Umesh 12 Nov: only before approval; #11, Shubhi ma'am 7 Dec + Umesh 8 Dec: REQUIRED, every role).**
+`CostEntry.bill_files` is a list of `/erp/api/files/<32hex>.<ext>` URLs. `validateBillFiles` (inside
+`validateCostEntryInput`, so both doors: `POST /api/costs` and the raiser's edit of a waiting entry) refuses an entry
+with no bill (400, `COST_BILL_REQUIRED`) and takes at most `COST_BILL_MAX` = 3 (was 5). Both constants live ONCE in
+`lib/validate.ts`, shared by the server and the form. System-made rows (auto TOT cost, the approval replay) do not pass
+through the validator and need no bill; entries already waiting without one can still be decided. The form field is ONE
+component, `BillField` (`components/ui.tsx`), used by BOTH cost forms (`/costs` and the batch Costs tab; pinned by
+QA-1828b in `check-user-copy.mjs`); each disables Add/Save until a bill is attached. The batch tab's trainer-fee
+suggestion ("Add as cost entry") now FILLS that form instead of posting, so the bill is attached the same way.
+Each bill must be a ready `StoredFile` uploaded by the same user and not already on a ledger row or another
 waiting request. The field travels on: `postCostEntry`; both ledger-create sites of the approval replay
 (`approvals/[id]/route.ts`); `PENDING_COST_EDIT_FIELDS`; `COST_ENTRY_IMMUTABLE_FIELDS`; the register row. It is kept
 OUT of the paths that change an approved entry, on purpose: the finance PATCH whitelist (`costs/[id]/route.ts`),

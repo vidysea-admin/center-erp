@@ -41,7 +41,48 @@ export async function adminLogin() {
   return c;
 }
 
+// 7 Dec 2026 (Shubhi ma'am, Umesh 8 Dec): a bill is MANDATORY on every new cost entry and on the raiser's edit
+// of a waiting one. Suites written before that post costs to test other things, so a cost body that does not
+// mention bill_files at all gets a fresh one-pixel bill uploaded by the same login. A body that sets bill_files
+// (even [] or null) is sent exactly as written - that is how the refusal tests say "no bill".
+const BILL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+export async function uploadCostBill(cookie, base = BASE, name = "bill.png") {
+  const fd = new FormData();
+  fd.append("file", new Blob([BILL_PNG], { type: "image/png" }), name);
+  fd.append("folder_kind", "cost-bills"); fd.append("entity", "CostEntry");
+  const r = await fetch(base + "/api/upload", { method: "POST", headers: { cookie }, body: fd });
+  const d = await r.json().catch(() => ({}));
+  if (r.status !== 200 || !d.url) throw new Error(`test bill upload failed: ${r.status} ${JSON.stringify(d).slice(0, 150)}`);
+  return String(d.url);
+}
+// #11: a browser walk that submits a NEW cost must attach a bill first (Add is disabled without one). Uses the
+// shared BillField (data-testid cost-bill-input / cost-bill-list) and waits for its View link. Returns true once attached.
+export async function attachCostBill(page, name = "bill.png") {
+  const list = page.locator('[data-testid="cost-bill-list"] a[href*="/api/files/"]');
+  if (await list.count()) return true;
+  await page.locator('input[type="file"][data-testid="cost-bill-input"]').first().setInputFiles({ name, mimeType: "image/png", buffer: BILL_PNG });
+  return list.first().waitFor({ state: "visible", timeout: 20000 }).then(() => true).catch(() => false);
+}
+// A caller who cannot upload (a view-only user, whose refusal is the thing being tested) gets the body back unchanged,
+// so the POST still reaches the door and its own 403 is asserted - the helper never turns a refusal into a crash.
+export async function withCostBill(cookie, method, path, body, base = BASE) {
+  try { return await attachBillIfMissing(cookie, method, path, body, base); } catch { return body; }
+}
+async function attachBillIfMissing(cookie, method, path, body, base) {
+  if (!body || typeof body !== "object" || Array.isArray(body) || !cookie) return body;
+  const p = String(path).split("?")[0];
+  if (String(method).toUpperCase() === "POST" && p === "/api/costs" && !("bill_files" in body)) {
+    return { ...body, bill_files: [await uploadCostBill(cookie, base)] };
+  }
+  if (String(method).toUpperCase() === "PATCH" && /^\/api\/approvals\/[^/]+$/.test(p) && body.action === "edit"
+      && body.entry && typeof body.entry === "object" && !("bill_files" in body.entry)) {
+    return { ...body, entry: { ...body.entry, bill_files: [await uploadCostBill(cookie, base)] } };
+  }
+  return body;
+}
+
 export async function req(cookie, method, path, body, expect) {
+  body = await withCostBill(cookie, method, path, body);
   const isForm = typeof FormData !== "undefined" && body instanceof FormData;
   const res = await fetch(BASE + path, {
     method,

@@ -2905,6 +2905,58 @@ for (const r of results) {
         o.scrollWidth <= o.clientWidth, JSON.stringify({ width, ...o }));
     }
 
+    // #11 (Shubhi ma'am's 7 Dec requirement; Umesh 8 Dec: every role): the batch Costs tab is the SECOND
+    // cost form, so the mandatory bill has to be on it too. And the trainer-fee suggestion used to POST
+    // in one click with no bill - it now FILLS the form, and the person attaches the bill and adds it.
+    {
+      const BILL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+      const FEE = 4321;
+      const setComp = await req(admin, "PATCH", `/api/trainers/${trainer._id}`, { compensation_type: "Fixed", compensation_fixed: FEE });
+      const feeHead = (await req(admin, "GET", "/api/master-lists/cost-categories")).data?.items?.find((c) => String(c.name).toLowerCase() === "trainer fee");
+      const rowsBefore = (await req(admin, "GET", `/api/costs?batch=${batch._id}`)).data?.items ?? [];
+      const feeRowsBefore = rowsBefore.filter((r) => String(r.category?.name ?? "").toLowerCase() === "trainer fee").length;
+      ok("#11 [precondition] the batch's trainer has a fixed fee, a Trainer Fee head exists and no Trainer Fee cost is on the batch yet (else the suggestion is hidden)",
+        setComp.status === 200 && !!feeHead && feeRowsBefore === 0, JSON.stringify({ setComp: setComp.status, feeHead: !!feeHead, feeRowsBefore }));
+      await fpage.setViewportSize({ width: 1536, height: 900 });
+      await fpage.goto(`${BASE}/batches/${batch._id}`, { waitUntil: "domcontentloaded" });
+      await fpage.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => (b.textContent || "").trim() === "Costs"), undefined, { timeout: 45000 }).catch(() => {});
+      await fpage.getByRole("button", { name: "Costs", exact: true }).first().click().catch(() => {});
+      const addCost = fpage.getByRole("button", { name: "Add Cost", exact: true }).first();
+      await addCost.waitFor({ state: "visible", timeout: 45000 }).catch(() => {});
+      const suggestBtn = fpage.getByRole("button", { name: "Add as cost entry", exact: true }).first();
+      await suggestBtn.waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+      const approvalsBefore = await rawApprovals.countDocuments({ summary: { $regex: "Auto-suggested" } });
+      await suggestBtn.click().catch(() => {});
+      await fpage.waitForTimeout(1500);
+      const amountVal = await fpage.locator('label:has-text("Amount") input[type="number"]').first().inputValue().catch(() => "");
+      const noteVal = await fpage.locator('label:has-text("Description") input').first().inputValue().catch(() => "");
+      const rowsAfterFill = (await req(admin, "GET", `/api/costs?batch=${batch._id}`)).data?.items ?? [];
+      const approvalsAfterFill = await rawApprovals.countDocuments({ summary: { $regex: "Auto-suggested" } });
+      ok("#11 'Add as cost entry' fills the batch cost form (the fee and the reason) and posts NOTHING by itself",
+        amountVal === String(FEE) && /Auto-suggested/.test(noteVal) && rowsAfterFill.length === rowsBefore.length && approvalsAfterFill === approvalsBefore,
+        JSON.stringify({ amountVal, noteVal, rows: [rowsBefore.length, rowsAfterFill.length], parked: [approvalsBefore, approvalsAfterFill] }));
+      const billInput = fpage.locator('input[type="file"][data-testid="cost-bill-input"]');
+      const hasBillInput = await billInput.count();
+      const disabledNoBill = await addCost.isDisabled().catch(() => null);
+      ok("#11 the batch Costs tab has the bill picker, and Add Cost stays disabled while no bill is attached",
+        hasBillInput === 1 && disabledNoBill === true, JSON.stringify({ hasBillInput, disabledNoBill }));
+      await billInput.setInputFiles({ name: "trainer-fee.png", mimeType: "image/png", buffer: BILL_PNG }).catch(() => {});
+      await fpage.locator('[data-testid="cost-bill-list"] a[href*="/api/files/"]').first().waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+      const enabledWithBill = await addCost.isEnabled().catch(() => null);
+      await addCost.click().catch(() => {});
+      let sent = null;
+      for (let i = 0; i < 40 && !sent; i++) {
+        const led = await rawCosts.findOne({ batch: new ObjectId(String(batch._id)), amount: FEE, note: { $regex: "Auto-suggested" } });
+        const parked = led ? null : await rawApprovals.findOne({ "payload.amount": FEE, "payload.note": { $regex: "Auto-suggested" } });
+        if (led) sent = { where: "ledger", bills: led.bill_files, trainer: String(led.trainer ?? "") };
+        else if (parked) sent = { where: "waiting", bills: parked.payload?.bill_files, trainer: String(parked.payload?.trainer ?? "") };
+        else await new Promise((r) => setTimeout(r, 500));
+      }
+      ok("#11 with a bill attached Add Cost is enabled and sends the trainer fee WITH its bill and the trainer",
+        enabledWithBill === true && Array.isArray(sent?.bills) && sent.bills.length === 1 && sent.trainer === String(trainer._id),
+        JSON.stringify({ enabledWithBill, sent }));
+    }
+
     // QA-2561: the two FINANCE screens had no narrow-width assertion at all. QA-2557 was a real
     // 400px overflow on exactly these filter rows (a <select> is sized by its widest OPTION, and a
     // batch option carries a code plus a centre name), it was found in a browser by hand, and the

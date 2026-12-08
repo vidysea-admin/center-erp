@@ -3724,6 +3724,12 @@ for (const file of walk(root)) {
       for (const [i, rel] of forms.entries()) {
         if (!/form\.note/.test(src[i])) missing.push(`${rel} cannot collect a description, and the server requires one`);
       }
+      // #11 (Shubhi ma'am 7 Dec; Umesh 8 Dec): the bill is MANDATORY on a new cost, so a form that cannot
+      // attach one has an Add button that can only fail. Both forms use the ONE shared BillField (ui.tsx).
+      for (const [i, rel] of forms.entries()) {
+        if (!/<BillField\b/.test(src[i])) missing.push(`${rel} cannot attach a bill, and the server requires one`);
+        if (/function BillField\b/.test(src[i])) missing.push(`${rel} carries its own copy of BillField - use the shared one in components/ui.tsx`);
+      }
       if (!typed.size) {
         pushStructural("QA-1828b: this pin found no typed fields on " + forms[0] + " - its own detection has drifted, so it is measuring nothing.");
       } else if (missing.length) {

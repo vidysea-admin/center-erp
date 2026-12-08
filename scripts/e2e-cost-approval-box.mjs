@@ -35,6 +35,7 @@
 // request) and removed at the end; the approval rule is put back as it was.
 import { requireLocalBase } from "./db-guard.mjs";
 import { MongoClient, ObjectId } from "mongodb";
+import { withCostBill } from "./e2e-lib.mjs";
 
 const BASE = requireLocalBase("e2e-cost-approval-box", process.env.BASE_URL || "http://localhost:3000/erp");
 let pass = 0, fail = 0;
@@ -53,6 +54,7 @@ async function login(email, password) {
   return session ? [csrfCookie, session].join("; ") : null;
 }
 async function req(cookie, method, p, body, headers = {}) {
+  body = await withCostBill(cookie, method, p, body, BASE); // #11: a cost needs a bill
   const res = await fetch(BASE + p, { method, headers: { "Content-Type": "application/json", cookie, ...headers }, body: body ? JSON.stringify(body) : undefined });
   return { status: res.status, data: await res.json().catch(() => ({})) };
 }
@@ -387,10 +389,11 @@ try {
     const tw = await req(admin, "POST", `/api/approvals/${T.t4.id}`, { decision: "Approved" });
     const t4led = await rawCosts.findOne({ note: tag("t4") });
     // `_audit_*` carry the new row's own id and event id, so they differ by construction; everything else must match.
-    const skip = new Set(["_id", "note", "amount", "approval_request", "createdAt", "updatedAt", "__v", "requested_amount", "entry_key", "idempotency_key"]);
+    // #11: every cost now carries its OWN bill, so bill_files differs by construction too - checked as "one bill each" below.
+    const skip = new Set(["_id", "note", "amount", "approval_request", "createdAt", "updatedAt", "__v", "requested_amount", "entry_key", "idempotency_key", "bill_files"]);
     const shape = (doc) => Object.keys(doc ?? {}).filter((k) => !skip.has(k) && !k.startsWith("_audit")).sort().map((k) => `${k}=${JSON.stringify(doc[k])}`).join("|");
     ok("K2 same path: a cost approved from the box is written exactly as one approved through the Admin tab's endpoint (same fields, same values bar id/note/amount)",
-      tw.status === 200 && !!t4led && !!t1led && shape(t1led) === shape(t4led), `\nbox:  ${shape(t1led)}\ntab:  ${shape(t4led)}`);
+      tw.status === 200 && !!t4led && !!t1led && shape(t1led) === shape(t4led) && t1led.bill_files?.length === 1 && t4led.bill_files?.length === 1, `bills ${t1led?.bill_files?.length}/${t4led?.bill_files?.length}\nbox:  ${shape(t1led)}\ntab:  ${shape(t4led)}`);
 
     // ---- F1b the SAME rule on Admin -> Approvals (QA-2958) -------------------------------------
     AMT.t6 = 6666;
@@ -961,11 +964,14 @@ try {
       JSON.stringify(e3d && { status: e3d.status, payload: e3d.payload }).slice(0, 300));
     await eb.context.close();
 
-    // ---- -353 (Umesh, 12 Nov): a bill (photo / PDF) on a cost entry - OPTIONAL, and only BEFORE approval ----
-    //   B1  a cost posted with bill_files parks with them in the payload; one without a bill still parks
-    //   B2  refused with 400 and nothing parked: more than 5, a URL that is not one of our files, a file another
-    //       person uploaded, a file that does not exist
-    //   B3  the raiser's edit of the waiting entry can add and remove bills (same request, revision moves)
+    // ---- -353 (Umesh, 12 Nov): a bill (photo / PDF) on a cost entry, only BEFORE approval ----
+    // ---- #11 (Shubhi ma'am 7 Dec; Umesh 8 Dec, every role): the bill is now MANDATORY, at most 3 ----
+    //   B1  a cost posted with bill_files parks with them in the payload; one WITHOUT a bill is refused (400,
+    //       nothing parked) - empty list, null, or no bill_files key at all - for Admin as well as Operations
+    //   B2  refused with 400 and nothing parked: 4 bills, a URL that is not one of our files, a file another
+    //       person uploaded, a file that does not exist; exactly 3 bills park
+    //   B3  the raiser's edit of the waiting entry can add and remove bills (same request, revision moves), but
+    //       cannot remove the LAST one or go past 3 (400, request unchanged)
     //   B4  an attached bill cannot be discarded through DELETE /api/files (409) - while waiting and after approval;
     //       approval copies the bills to the ledger row
     //   B5  after approval the bills are fixed: the finance PATCH and the raiser's own edit leave them unchanged
@@ -991,21 +997,43 @@ try {
       return { status: r.status, id, error: r.data?.error };
     };
     const b1 = await parkB("b1", { bill_files: [u1] });
-    const b0 = await parkB("b0");
     const b1d = b1.id ? await reqDoc(b1.id) : null;
-    ok("B1 a cost posted with a bill parks with the bill in its payload; a cost with no bill still parks (the bill is optional)",
-      b1.status === 202 && JSON.stringify(b1d?.payload?.bill_files) === JSON.stringify([u1]) && b0.status === 202 && !(b0.id && (await reqDoc(b0.id))?.payload?.bill_files?.length),
-      JSON.stringify({ b1, b0, bills: b1d?.payload?.bill_files }));
+    ok("B1 a cost posted with a bill parks with the bill in its payload",
+      b1.status === 202 && JSON.stringify(b1d?.payload?.bill_files) === JSON.stringify([u1]), JSON.stringify({ b1, bills: b1d?.payload?.bill_files }));
+    // No bill: the shared req() attaches one when the key is absent, so the "no key at all" case goes out raw.
+    const rawPost = async (cookie, body) => {
+      const r = await fetch(BASE + "/api/costs", { method: "POST", headers: { "Content-Type": "application/json", cookie }, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (d?.item?._id) created.requests.push(String(d.item._id));
+      return { status: r.status, error: d?.error };
+    };
+    const noBillBody = (k) => ({ entry_date: "2031-05-07", location: locA._id, category: plain._id, amount: 7501, note: tag(k) });
+    created.ledgerNotes.push(tag("b0"), tag("b0a"));
+    const noBill = [
+      await parkB("b0", { bill_files: [] }),
+      await parkB("b0", { bill_files: null }),
+      await rawPost(ops, noBillBody("b0")),
+      await rawPost(admin, noBillBody("b0a")),
+      await req(admin, "POST", "/api/costs", { ...noBillBody("b0a"), bill_files: [] }),
+    ];
+    ok("B1 a cost with NO bill is refused (400, says a bill is needed) and nothing parks or reaches the ledger - empty list, null, no key; Admin too",
+      noBill.every((r) => r.status === 400 && /bill/i.test(String(r.error ?? r.data?.error ?? "")))
+        && (await rawApprovals.countDocuments({ summary: { $regex: tag("b0") } })) === 0 && (await ledgerN("b0")) === 0 && (await ledgerN("b0a")) === 0,
+      JSON.stringify(noBill.map((r) => [r.status, r.error ?? r.data?.error])));
+    const [u3, u4, u5, u6, u7] = [await upload(ops), await upload(ops), await upload(ops), await upload(ops), await upload(ops)];
     const bad = [
-      await parkB("b2", { bill_files: [u1, u2, u1, u2, u1, u2] }),
+      await parkB("b2", { bill_files: [u3, u4, u5, u6] }),
       await parkB("b2", { bill_files: ["https://example.com/x.png"] }),
       await parkB("b2", { bill_files: [uAdmin] }),
       await parkB("b2", { bill_files: [u1.replace(/[a-f0-9]{32}/, "0".repeat(32))] }),
       await parkB("b2", { bill_files: "not-a-list" }),
     ];
-    ok("B2 refused with 400 and nothing parked: 6 bills, a foreign URL, someone else's file, a missing file, not a list",
+    ok("B2 refused with 400 and nothing parked: 4 bills, a foreign URL, someone else's file, a missing file, not a list",
       bad.every((r) => r.status === 400) && (await rawApprovals.countDocuments({ summary: { $regex: tag("b2") } })) === 0,
       JSON.stringify(bad.map((r) => [r.status, r.error])));
+    const three = await parkB("b2ok", { bill_files: [await upload(ops), await upload(ops), await upload(ops)] });
+    ok("B2 exactly 3 bills park (3 is the limit, not 2)",
+      three.status === 202 && (await reqDoc(three.id))?.payload?.bill_files?.length === 3, JSON.stringify(three));
     const rev0 = Number((await reqDoc(b1.id))?.revision ?? 0);
     const be1 = await edit(ops, b1.id, rev0, { entry_date: "2031-05-07", location: String(locA._id), category: String(plain._id), amount: 7501, note: tag("b1"), bill_files: [u1, u2] });
     const be1d = await reqDoc(b1.id);
@@ -1015,6 +1043,14 @@ try {
       be1.status === 200 && JSON.stringify(be1d?.payload?.bill_files) === JSON.stringify([u1, u2]) && be2.status === 200
         && JSON.stringify(be2d?.payload?.bill_files) === JSON.stringify([u2]) && be2d?.status === "Pending" && Number(be2d?.revision) === rev0 + 2,
       JSON.stringify({ s1: be1.status, e1: be1.data?.error, s2: be2.status, bills: be2d?.payload?.bill_files, rev: be2d?.revision }));
+    const beBody = (bill_files) => ({ entry_date: "2031-05-07", location: String(locA._id), category: String(plain._id), amount: 7501, note: tag("b1"), bill_files });
+    const beNone = await edit(ops, b1.id, Number(be2d?.revision ?? 0), beBody([]));
+    const beFour = await edit(ops, b1.id, Number(be2d?.revision ?? 0), beBody([u2, u7, await upload(ops), await upload(ops)]));
+    const be3d = await reqDoc(b1.id);
+    ok("B3 the raiser's edit cannot take the LAST bill off, nor go past 3 bills: both 400, the request is unchanged",
+      beNone.status === 400 && /bill/i.test(String(beNone.data?.error ?? "")) && beFour.status === 400
+        && JSON.stringify(be3d?.payload?.bill_files) === JSON.stringify([u2]) && Number(be3d?.revision) === Number(be2d?.revision),
+      JSON.stringify({ none: [beNone.status, beNone.data?.error], four: [beFour.status, beFour.data?.error], bills: be3d?.payload?.bill_files, rev: be3d?.revision }));
     const delWaiting = await req(ops, "DELETE", `/api/files/${fileName(u2)}`);
     ok("B4 a bill on a waiting entry cannot be discarded: DELETE /api/files is 409", delWaiting.status === 409, JSON.stringify(delWaiting));
     const bDecide = await req(admin, "POST", `/api/approvals/${b1.id}`, { decision: "Approved", seen_revision: be2d?.revision });
@@ -1038,6 +1074,11 @@ try {
     // B6: the screens
     const b3 = await parkB("b3", { bill_files: [await upload(ops, "b3.png")] });
     ok("[precondition] a second entry with a bill is waiting", b3.status === 202, JSON.stringify(b3));
+    // An entry raised BEFORE #11 can still be waiting with no bill. Make one the honest way (park it with a
+    // bill) and then take the bill off in the database, which is exactly what such a legacy entry looks like.
+    const b0 = await parkB("b0", { bill_files: [await upload(ops, "b0.png")] });
+    if (b0.id) await rawApprovals.updateOne({ _id: new ObjectId(b0.id) }, { $unset: { "payload.bill_files": "" } });
+    ok("[precondition] a legacy (pre-#11) entry with no bill is waiting", b0.status === 202 && !(await reqDoc(b0.id))?.payload?.bill_files, JSON.stringify(b0));
     const abill = await asPage(browser, "admin@vidysea.com", ADMIN_PW);
     await abill.page.goto(BASE + "/costs#approvals", { waitUntil: "networkidle" });
     const boxRow = (k) => abill.page.locator("tr, li, div.rounded-lg").filter({ hasText: tag(k) }).first();
@@ -1058,6 +1099,11 @@ try {
     await obill.page.locator('label:has-text("Amount") input[type="number"]').first().fill("7504").catch(() => {});
     await obill.page.locator('label:has-text("Description") input').first().fill(tag("b4")).catch(() => {});
     const billInput = obill.page.locator('input[type="file"][data-testid="cost-bill-input"]');
+    const addBtn = obill.page.getByRole("button", { name: "Add", exact: true });
+    const addDisabledNoBill = await addBtn.isDisabled().catch(() => null);
+    const billLabel = await obill.page.locator('label:has(input[data-testid="cost-bill-input"])').first().innerText().catch(() => "");
+    ok("B6 #11 the form says the bill is required (no 'optional') and Add stays disabled while no bill is attached",
+      addDisabledNoBill === true && /bill/i.test(billLabel) && !/optional/i.test(billLabel), JSON.stringify({ addDisabledNoBill, billLabel }));
     await billInput.setInputFiles({ name: "receipt.png", mimeType: "image/png", buffer: PNG }).catch(() => {});
     const viewLink = obill.page.locator('[data-testid="cost-bill-list"] a[href*="/api/files/"]');
     await viewLink.first().waitFor({ state: "visible", timeout: 20000 }).catch(() => {});

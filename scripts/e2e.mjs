@@ -5,6 +5,7 @@
 // batches through whatever server BASE_URL names; without this it could write production data
 // with nothing to catch it, exactly the ingress that seeded QA-1692's fixture contamination.
 import { requireLocalBase } from "./db-guard.mjs";
+import { withCostBill } from "./e2e-lib.mjs";
 const BASE = requireLocalBase("e2e", process.env.BASE_URL || "http://localhost:3000/erp");
 let cookie = "";
 let pass = 0, fail = 0;
@@ -15,6 +16,7 @@ function ok(name, cond, extra = "") {
 }
 
 async function req(method, path, body, expectStatus) {
+  body = await withCostBill(cookie, method, path, body, BASE); // #11: a cost needs a bill
   const res = await fetch(BASE + path, {
     method,
     headers: { "Content-Type": "application/json", cookie },

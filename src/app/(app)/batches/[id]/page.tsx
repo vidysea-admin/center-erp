@@ -15,7 +15,7 @@ import { normalizeCan, storedCanIsUnreadable, apaarError, storedApaarIsUnreadabl
 import { activeOnly, fmtDay, hasLeft, hasRecordedResult, isCertificateSettled, isFreeToJoin, showsAfterLeaving } from "@/lib/candidate-journey";
 import { trainerSelectGroups } from "@/lib/trainer-select";
 import { slotGuidelineErrors, slotHoursPerDay } from "@/lib/slot-rules";
-import { BackLink, Btn, Chip, CopyBtn, DataTable, Drawer, ErrorBanner, Field, FilterPills, HealthBanner, NameCell, Notice, Section, ShareLinkPanel, Tabs, inputCls, statusLabel, CostHeadOptions, showNewHeadBox, CostHeadPicker, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable } from "@/components/ui";
+import { BackLink, Btn, Chip, CopyBtn, DataTable, Drawer, ErrorBanner, Field, FilterPills, HealthBanner, NameCell, Notice, Section, ShareLinkPanel, Tabs, inputCls, statusLabel, CostHeadOptions, showNewHeadBox, CostHeadPicker, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable, BillField, BillLinks } from "@/components/ui";
 import { Activity } from "@/components/activity";
 import { usePerms } from "@/components/shell";
 import { CandidateEditDrawer } from "@/components/candidate-edit-drawer";
@@ -6070,6 +6070,7 @@ function CostsTab({ batchId, batch, error, setError }: any) {
   // it is paid; an approved one asks first in a dialog. The server decides - this only offers.
   const own = useOwnCostActions({ onChanged: () => load(), onError: (m) => setError(m) });
   const [editRow, setEditRow] = useState<any>(null);
+  const costFormRef = useRef<HTMLDivElement>(null);
 
   const [loaded, setLoaded] = useState(false);
   const load = () => Promise.all([
@@ -6099,19 +6100,24 @@ function CostsTab({ batchId, batch, error, setError }: any) {
       .catch(() => {});
   }, [batchId, batch]);
 
-  async function addSuggested() {
+  // #11 (Shubhi ma'am 7 Dec; Umesh 8 Dec: "Form bhar de"): a cost now needs its bill, so the suggestion no longer
+  // posts in one click - it FILLS the form below (Trainer Fee, the amount, the trainer, the reason) and the person
+  // attaches the bill and presses Add Cost. Nothing is written until then.
+  function addSuggested() {
     // F-B17: case-insensitive — production carried "Trainer fee" alongside "Trainer Fee".
     const cat = cats.find((c: any) => c.name?.toLowerCase() === "trainer fee");
-    if (!cat) { setError('Cost category "Trainer Fee" not found — add it in Admin → Master Lists.'); return false; }
-    try {
-      // mtg-a3 R7: posted with an idempotency key - a double click on "Add as cost entry" adds ONE row.
-      await postCost(`batch-costs-suggest:${batchId}`, {
-        entry_date: toInputDate(new Date()), batch: batchId, location: batch.location?._id ?? batch.location,
-        trainer: suggest.trainer, category: cat._id, amount: suggest.amount,
-        note: `Auto-suggested: ${suggest.basis} (${suggest.name})`,
-      });
-      setSuggest(null); load();
-    } catch (e: any) { setError(e.message); throw e; }
+    if (!cat) { setError('Cost category "Trainer Fee" not found — add it in Admin → Master Lists.'); return; }
+    const keepBills = !editId;
+    setEditId(""); setEditRow(null);
+    // Merge, not replace: what the person already typed (vendor, voucher, payment mode, bills) stays. From an
+    // approved row's edit the form held THAT row, so it starts clean instead.
+    setForm((f: any) => ({
+      ...(keepBills ? f : {}), entry_date: (keepBills && f.entry_date) || toInputDate(new Date()), bill_files: keepBills ? (f.bill_files ?? []) : [],
+      new_subhead: undefined, new_head_parent: undefined,
+      trainer: suggest.trainer, category: cat._id, amount: suggest.amount,
+      note: `Auto-suggested: ${suggest.basis} (${suggest.name})`,
+    }));
+    costFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
   function openEdit(r: any) {
@@ -6159,6 +6165,8 @@ function CostsTab({ batchId, batch, error, setError }: any) {
       }
       // mtg-a3 R7: a double click or a retry after a dropped response posts this entry ONCE.
       await postCost(`batch-costs:${batchId}`, { ...costHeadPayload(form), batch: batchId, location: batch.location?._id ?? batch.location });
+      // #11: the suggestion now only fills this form, so it is done with once its cost is actually added.
+      if (suggest && form.trainer === suggest.trainer) setSuggest(null);
       setForm({ entry_date: toInputDate(new Date()) }); load();
     } catch (e: any) { setError(e.message); throw e; }
   }
@@ -6172,7 +6180,7 @@ function CostsTab({ batchId, batch, error, setError }: any) {
       {suggest && !hasTrainerFee && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
           <span>Trainer fee suggestion: <b>₹{suggest.amount.toLocaleString("en-IN")}</b> — {suggest.basis} ({suggest.name})</span>
-          <Btn small feedback onClick={addSuggested}>Add as cost entry</Btn>
+          <Btn small onClick={addSuggested}>Add as cost entry</Btn>
         </div>
       )}
       <DataTable rows={items} loading={!loaded}
@@ -6203,7 +6211,7 @@ function CostsTab({ batchId, batch, error, setError }: any) {
             ) : r.is_mine ? <span className="text-xs text-gray-500">{r.edit_pending ? "Change awaiting approval" : "Paid - locked"}</span> : null,
           }] : []),
         ]} empty="No costs recorded." />
-      <div className="mt-3 grid gap-3 md:grid-cols-5">
+      <div ref={costFormRef} className="mt-3 grid gap-3 md:grid-cols-5">
         <Field label="Date"><input type="date" className={inputCls} value={form.entry_date} onChange={(e) => setForm({ ...form, entry_date: e.target.value })} /></Field>
         <Field label="Category" required>
           <CostHeadPicker cats={cats} value={form.category} allowNew={!editId} onChange={(category) => {
@@ -6212,6 +6220,9 @@ function CostsTab({ batchId, batch, error, setError }: any) {
             // concept, two screens; the fix belongs on both or it belongs on neither.
             const next = { ...form, category };
             if (!showNewHeadBox(cats, category)) { delete next.new_subhead; delete next.new_head_parent; }
+            // #11: the trainer-fee suggestion fills a trainer this form has no field for; once the head is changed
+            // away from it, that hidden trainer must not ride along on a different cost.
+            if (!editId && category !== form.category) delete next.trainer;
             setForm(next);
           }} />
         </Field>
@@ -6261,8 +6272,13 @@ function CostsTab({ batchId, batch, error, setError }: any) {
             buttons shared ONE grid cell with no flex-wrap, and Btn is whitespace-nowrap. It carries
             two buttons today so it has not overflowed YET, which is the reason to fix it in the same
             change rather than wait for the third one to be added. */}
+        {/* #11: the SECOND cost form gets the same required bill as /costs - one shared BillField (ui.tsx). After
+            approval a bill cannot change, so a ledger row being corrected shows its bills read-only. */}
+        {editId
+          ? <Field label="Bill"><div className="mt-1 text-sm"><BillLinks files={editRow?.bill_files} /><p className="text-xs text-gray-500">Bills cannot be changed after approval.</p></div></Field>
+          : <BillField files={form.bill_files ?? []} onChange={(bill_files) => setForm((f: any) => ({ ...f, bill_files }))} onError={setError} />}
         <div className="flex flex-wrap items-end gap-2 md:col-span-5">
-          <Btn feedback resetKey={JSON.stringify(form)} onClick={save} disabled={!costHeadReady(form, cats, !!editId) || !form.amount || !String(form.note ?? "").trim()}>{editId ? "Save" : "Add Cost"}</Btn>
+          <Btn feedback resetKey={JSON.stringify(form)} onClick={save} disabled={!costHeadReady(form, cats, !!editId) || !form.amount || !String(form.note ?? "").trim() || (!editId && !form.bill_files?.length)}>{editId ? "Save" : "Add Cost"}</Btn>
           {editId && <Btn kind="ghost" onClick={() => { setEditId(""); setForm({ entry_date: toInputDate(new Date()) }); }}>Cancel</Btn>}
         </div>
       </div>

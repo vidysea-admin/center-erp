@@ -25,6 +25,7 @@
 //   live      - the mark follows the head's current state; nothing is stored in the summary
 import { requireLocalBase } from "./db-guard.mjs";
 import { MongoClient, ObjectId } from "mongodb";
+import { withCostBill } from "./e2e-lib.mjs";
 
 const BASE = requireLocalBase("e2e-cost-head-not-approved-mark", process.env.BASE_URL || "http://localhost:3000/erp");
 let pass = 0, fail = 0;
@@ -43,6 +44,7 @@ async function login(email, password) {
   return session ? [csrfCookie, session].join("; ") : null;
 }
 async function req(cookie, method, p, body) {
+  body = await withCostBill(cookie, method, p, body, BASE); // #11: a cost needs a bill
   const res = await fetch(BASE + p, {
     method, headers: { "Content-Type": "application/json", cookie },
     body: body ? JSON.stringify(body) : undefined,

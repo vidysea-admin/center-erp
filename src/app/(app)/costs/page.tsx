@@ -3,10 +3,9 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { api, fmtDate, fmtDT, postCost, toInputDate, offerable, canDecideCostApprovals, parsePartialAmount, partialAmountTypingOk, partialAmountPasteBlocked, PARTIAL_AMOUNT_UNCLEAR } from "@/lib/client";
-import { Btn, Chip, DataTable, ErrorBanner, Field, Section, Tabs, inputCls, CostHeadPicker, CostHeadFilter, costHeadApprovalNote, parkedCostHeadNote, showNewHeadBox, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable, WithdrawRequestButton, approvalStatusLabel, BillLinks } from "@/components/ui";
+import { Btn, Chip, DataTable, ErrorBanner, Field, Section, Tabs, inputCls, CostHeadPicker, CostHeadFilter, costHeadApprovalNote, parkedCostHeadNote, showNewHeadBox, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable, WithdrawRequestButton, approvalStatusLabel, BillLinks, BillField } from "@/components/ui";
 import { usePerms } from "@/components/shell";
 import { Activity } from "@/components/activity";
-import { uploadWithRetry } from "@/lib/upload";
 import { paymentStatusLabel } from "@/lib/user-copy";
 
 function CostsInner() {
@@ -310,8 +309,9 @@ function CostsInner() {
                   {["Cash", "Bank transfer", "UPI", "Cheque", "Card", "Adjustment", "Other"].map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
               </Field>
-              {/* -353 (Manish sir's feedback; Umesh, 12 Nov): a bill is optional, and it can be attached only
-                  before approval - on a new entry or on one's own waiting entry. A ledger row shows its
+              {/* -353 (Manish sir's feedback; Umesh, 12 Nov): a bill can be attached only before approval - on a new
+                  entry or on one's own waiting entry. #11 (Shubhi ma'am 7 Dec; Umesh 8 Dec): it is REQUIRED there, so
+                  Add / Save stays disabled until one is attached (the server refuses too, for every role). A ledger row shows its
                   bills read-only: the server ignores bill_files on every post-approval edit path. */}
               {editId
                 ? <Field label="Bill"><div className="mt-1 text-sm"><BillLinks files={editRow?.bill_files} /><p className="text-xs text-gray-500">Bills cannot be changed after approval.</p></div></Field>
@@ -351,7 +351,7 @@ function CostsInner() {
                   immediately beside the primary Save, while an ordinary frequent action was stranded
                   at the clipped end. `ml-auto` splits them - Delete now sits furthest from Save. */}
               <div className="flex flex-wrap items-end gap-2 md:col-span-6">
-                <Btn feedback resetKey={JSON.stringify(form)} onClick={addCost} disabled={!costHeadReady(form, cats, !!editId || !!editRequestId) || !form.amount || !String(form.note ?? "").trim()}>{editId || editRequestId ? "Save" : "Add"}</Btn>
+                <Btn feedback resetKey={JSON.stringify(form)} onClick={addCost} disabled={!costHeadReady(form, cats, !!editId || !!editRequestId) || !form.amount || !String(form.note ?? "").trim() || (!editId && !form.bill_files?.length)}>{editId || editRequestId ? "Save" : "Add"}</Btn>
                 {editId && <Btn kind="ghost" onClick={() => { setEditId(""); setEditRow(null); setForm({ entry_date: toInputDate(new Date()) }); }}>Cancel</Btn>}
                 {editRequestId && <Btn kind="ghost" onClick={closeRequestEdit}>Cancel</Btn>}
                 {editId && canApproveCosts && (
@@ -823,47 +823,4 @@ function CostApprovalBox({ me, role, setError, onDecided }: { me: string; role: 
 
 export default function CostsPage() {
   return <Suspense><CostsInner /></Suspense>;
-}
-
-// -353: the optional bill on the cost form. Each file is uploaded at once (same door as every other
-// evidence upload), listed with View, and ✕ discards it before the entry is saved. At most 5, as on the server.
-const BILL_ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif";
-function BillField({ files, onChange, onError }: { files: string[]; onChange: (f: string[]) => void; onError: (m: string) => void }) {
-  const [busy, setBusy] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
-  async function add(picked: File[]) {
-    if (!picked.length) return;
-    if (files.length + picked.length > 5) { onError("At most 5 bills on one entry."); return; }
-    let next = [...files];
-    try {
-      for (const f of picked) {
-        setBusy(`Uploading ${f.name}…`);
-        const url = await uploadWithRetry(f, "document", { folder_kind: "cost-bills", entity: "CostEntry" },
-          (p) => { if (p.phase === "uploading") setBusy(`${f.name}: ${p.pct}% uploaded…`); });
-        next = [...next, url];
-        onChange(next);
-      }
-    } catch (e: any) { onError(`The bill did not upload: ${e?.message ?? e}`); }
-    finally { setBusy(""); if (inputRef.current) inputRef.current.value = ""; }
-  }
-  async function discard(u: string) {
-    onChange(files.filter((x) => x !== u));
-    const name = u.split("/").pop();
-    try { await api(`/api/files/${name}`, { method: "DELETE" }); } catch { /* still on a waiting entry: it is released when that entry is saved */ }
-  }
-  return (
-    <Field label="Bill (optional) — photo or PDF">
-      <input ref={inputRef} type="file" multiple accept={BILL_ACCEPT} data-testid="cost-bill-input" className={inputCls} disabled={!!busy || files.length >= 5}
-        onChange={(e) => add(Array.from(e.target.files ?? []))} />
-      <div data-testid="cost-bill-list" className="mt-1 flex flex-col gap-1 text-xs">
-        {busy && <span className="text-gray-500">{busy}</span>}
-        {files.map((u, i) => (
-          <span key={u} className="flex items-center gap-2">
-            <a href={u} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">📎 View bill {files.length > 1 ? i + 1 : ""}</a>
-            <button type="button" aria-label="Remove this bill" className="text-red-600" onClick={() => discard(u)}>✕</button>
-          </span>
-        ))}
-      </div>
-    </Field>
-  );
 }

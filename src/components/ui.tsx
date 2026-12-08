@@ -6,7 +6,8 @@ import { IconTrendDown, IconTrendUp } from "@/components/icons";
 import { api, clearCostIdempotencyKey, costIdempotencyKey, sourceLink } from "@/lib/client";
 import { plain } from "@/lib/user-copy";
 import { BATCH_STATUS_LABEL, SIGNOFF_PENDING_LABEL, batchStatusLabel } from "@/lib/candidate-journey";
-import { OTHER_HEAD_RE, OTHER_HEAD_NEEDS_NAME, costHeadNameProblem, approvedCostSentence, costIsApproved } from "@/lib/validate";
+import { OTHER_HEAD_RE, OTHER_HEAD_NEEDS_NAME, costHeadNameProblem, approvedCostSentence, costIsApproved, COST_BILL_MAX } from "@/lib/validate";
+import { uploadWithRetry } from "@/lib/upload";
 
 // 2026-08-14 (Umesh): "jahan bhi table se andar jaate hain, back button hi nahi hai" —
 // every drill-down header carries this. Browser-back when there is history (keeps scroll
@@ -1662,6 +1663,57 @@ export function useOwnCostActions({ onChanged, onError, onNotice }: { onChanged:
       }} />
   );
   return { remove, edit, restore, modal };
+}
+
+// -353 / #11: the bill on a NEW cost entry - ONE copy for both cost forms (/costs and the batch Costs tab;
+// ARCHITECTURE section 3: one concept, two screens). Each file is uploaded at once (the same door as every other
+// evidence upload), listed with View, and ✕ discards it before the entry is saved. #11 (Shubhi ma'am 7 Dec; Umesh
+// 8 Dec, every role): REQUIRED - the form's Add stays disabled until one is attached - and at most COST_BILL_MAX (3),
+// the same constant the server checks. Bills cannot be changed after approval, so a ledger row shows BillLinks instead.
+export const BILL_ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif";
+export function BillField({ files, onChange, onError }: { files: string[]; onChange: (f: string[]) => void; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  async function add(picked: File[]) {
+    if (!picked.length) return;
+    if (files.length + picked.length > COST_BILL_MAX) {
+      onError(`At most ${COST_BILL_MAX} bills on one entry.`);
+      if (inputRef.current) inputRef.current.value = "";
+      return;
+    }
+    let next = [...files];
+    try {
+      for (const f of picked) {
+        setBusy(`Uploading ${f.name}…`);
+        const url = await uploadWithRetry(f, "document", { folder_kind: "cost-bills", entity: "CostEntry" },
+          (p) => { if (p.phase === "uploading") setBusy(`${f.name}: ${p.pct}% uploaded…`); });
+        next = [...next, url];
+        onChange(next);
+      }
+    } catch (e: any) { onError(`The bill did not upload: ${e?.message ?? e}`); }
+    finally { setBusy(""); if (inputRef.current) inputRef.current.value = ""; }
+  }
+  async function discard(u: string) {
+    onChange(files.filter((x) => x !== u));
+    const name = u.split("/").pop();
+    try { await api(`/api/files/${name}`, { method: "DELETE" }); } catch { /* still on a waiting entry: it is released when that entry is saved */ }
+  }
+  return (
+    <Field label={`Bill — photo or PDF (up to ${COST_BILL_MAX})`} required>
+      <input ref={inputRef} type="file" multiple accept={BILL_ACCEPT} data-testid="cost-bill-input" className={inputCls} disabled={!!busy || files.length >= COST_BILL_MAX}
+        onChange={(e) => add(Array.from(e.target.files ?? []))} />
+      <div data-testid="cost-bill-list" className="mt-1 flex flex-col gap-1 text-xs">
+        {busy && <span className="text-gray-500">{busy}</span>}
+        {!busy && !files.length && <span className="text-gray-500">Required: attach the bill before adding this cost.</span>}
+        {files.map((u, i) => (
+          <span key={u} className="flex items-center gap-2">
+            <a href={u} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">📎 View bill {files.length > 1 ? i + 1 : ""}</a>
+            <button type="button" aria-label="Remove this bill" className="text-red-600 disabled:opacity-40" disabled={!!busy} onClick={() => discard(u)}>✕</button>
+          </span>
+        ))}
+      </div>
+    </Field>
+  );
 }
 
 // -353: bill links. `files` are /erp/api/files/<32hex>.<ext> URLs (login-gated). `count` is what a reader
