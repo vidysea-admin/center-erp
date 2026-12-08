@@ -13,6 +13,14 @@ import { renderMail, sendMail, staffSignInUrl } from "@/lib/mailer";
 export const GET = apiHandler(async (req: NextRequest) => {
   await dbConnect();
   const user = await requireUser();
+  // #10 (Shubhi ma'am 7 Dec; Umesh 8 Dec): the cost forms' "Spent by" picker. Whoever may enter a cost (costs.manage)
+  // gets the ACTIVE users' names and ids - nothing else (no email, role, scope, login time) - plus their own id, so
+  // the form can pre-fill "Spent by" with the person entering. The full list below stays users.manage.
+  if (req.nextUrl.searchParams.get("names") === "1") {
+    await requirePerm(user, "costs.manage");
+    const people = await User.find({ active: { $ne: false } }).select("name").sort({ name: 1 }).lean<any[]>();
+    return NextResponse.json({ items: people.map((u) => ({ _id: String(u._id), name: String(u.name ?? "") })), me: String(user.id) });
+  }
   await requireView(user, "users.manage"); // QA-025 P3: reading the user list = view level
   // last_login_at is part of the activity tracker, which is Admin-only (below), so other viewers do not get it.
   const items = await User.find({}, user.role === "Admin" ? "-password_hash" : "-password_hash -last_login_at").populate("location_scope", "name code").lean();

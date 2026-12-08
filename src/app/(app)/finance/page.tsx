@@ -25,10 +25,11 @@ export default function FinancePage() {
 type Filters = {
   from: string; to: string; location: string; program: string; category: string; batch: string;
   payment_status: string; approved_by: string; approved_from: string; approved_to: string;
+  spent_by: string; // #10: u:<id> / n:<name> / none
 };
 const EMPTY: Filters = {
   from: "", to: "", location: "", program: "", category: "", batch: "",
-  payment_status: "", approved_by: "", approved_from: "", approved_to: "",
+  payment_status: "", approved_by: "", approved_from: "", approved_to: "", spent_by: "",
 };
 
 function FinanceInner() {
@@ -173,7 +174,7 @@ function FinanceInner() {
   const CARD_TABLES: Record<string, { label: string; rows: any[]; columns: [string, string][] }> = {
     actual: { label: L.actual ?? "Actual spend", rows: data?.register ?? [],
       columns: [["entry_date", "Date"], ["head", "Cost head"], ["subhead", "Subhead"], ["amount", "Amount"],
-                ["location", "Centre"], ["batch", "Batch"], ["job_role", "Job role"], ["entered_by", "Requested by"]] },
+                ["location", "Centre"], ["batch", "Batch"], ["job_role", "Job role"], ["spent_by", "Spent by"], ["entered_by", "Requested by"]] },
     budget: { label: L.budget ?? "Budget", rows: (data?.by_head ?? []).filter((h: any) => h.budget),
       columns: [["head", "Cost head"], ["budget", "Budget"], ["amount", "Actual"], ["budget_basis", "Budget taken from"]] },
     variance: { label: L.variance ?? "Variance", rows: (data?.by_head ?? []).filter((h: any) => h.budget),
@@ -270,6 +271,15 @@ function FinanceInner() {
             className="mt-1 block w-full min-w-0 max-w-[13rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm">
             <option value="">All</option>
             {(data?.approver_options ?? []).map((o: any) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+        {/* #10: who spent the money; "Not recorded" picks the entries made before the field existed. */}
+        <label className="text-xs text-gray-500">Spent by
+          <select value={f.spent_by} onChange={(e) => set("spent_by", e.target.value)} aria-label="Spent by filter"
+            className="mt-1 block w-full min-w-0 max-w-[13rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm">
+            <option value="">All</option>
+            {(data?.spender_options ?? []).map((o: any) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            {f.spent_by && !(data?.spender_options ?? []).some((o: any) => o.value === f.spent_by) && <option value={f.spent_by}>The chosen person (no entries in this view)</option>}
           </select>
         </label>
         <label className="text-xs text-gray-500">Approval date from
@@ -557,6 +567,8 @@ function FinanceInner() {
             { key: "requested_amount", label: "Requested amount", sortable: true, sortValue: (r: any) => r.requested_amount ?? r.amount, render: (r: any) => r.requested_amount && Number(r.requested_amount) !== Number(r.amount) ? rupee(r.requested_amount) : <span className="text-gray-300">—</span> },
             { key: "pre_approved", label: "Pre-approved", minWidth: 160, render: (r: any) => r.pre_approved || <span className="text-gray-300">—</span> },
             // 7 Dec 2026 meeting: "Entered by" is now "Requested by", placed before the approval.
+            // #10: who spent the money ("—" on entries made before it was recorded), beside who requested it.
+            { key: "spent_by", label: "Spent by", sortable: true, filterable: true, render: (r: any) => r.spent_by },
             { key: "entered_by", label: "Requested by", sortable: true, filterable: true, render: (r: any) => r.entered_by },
             // mtg-a3 R5: from the approval request's decided_by / decided_at (or "Pre-approved" /
             // "No approval taken" when nobody was asked) - the same stamp the ledger and the Excel carry.

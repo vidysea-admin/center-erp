@@ -99,6 +99,8 @@ export const GET = apiHandler(async (req: NextRequest) => {
       "Requested amount": r.requested_amount ?? r.amount,
       "Pre-approved": r.pre_approved ?? "—",
       // 7 Dec 2026 meeting: "Entered by" is now "Requested by", before the approval, as on the screens.
+      // #10: who spent the money ("—" before #10), next to who requested it.
+      "Spent by": r.spent_by,
       "Requested by": r.entered_by,
       // mtg-a3 R5: the same two columns as the screen, from the same costRollup stamp.
       "Approval": r.approved_by ?? "—",

@@ -1333,6 +1333,12 @@ const CostEntrySchema = new Schema({
   deletion_state: { type: String, enum: ["Pending"], default: undefined, select: false },
   deletion_audit_event_id: { type: String, default: undefined, select: false },
   entered_by: oid("User", true),
+  // #10 (Shubhi ma'am 7 Dec; Umesh 8 Dec): who SPENT the money - apart from entered_by ("Requested by", who typed it).
+  // `spent_by` is set when it was an ERP user; `spent_by_name` always holds the name as recorded (the user's name
+  // at that moment, or the name typed under Other). Required on a new entry by validateCostEntryInput, not here:
+  // entries from before #10, the auto TOT cost and the approval replay of a pre-#10 request have neither ("—").
+  spent_by: oid("User"),
+  spent_by_name: { type: String, trim: true, maxlength: 80 },
   // mtg-b3 R10 (QA-2898, Umesh 2026-10-07): the creator's SOFT delete. A row with archived_at set is
   // invisible to every ordinary read (VISIBLE_COST_ENTRY below: ledger, register, rollups, digest,
   // export) but is still a whole row - restore just unsets these three. Not deletion_state, which is

@@ -1115,6 +1115,160 @@ try {
     ok("B6 the form uploads a bill, lists it with View, and Add sends it with the entry",
       viewN === 1 && Array.isArray(b4d?.payload?.bill_files) && b4d.payload.bill_files.length === 1, JSON.stringify({ viewN, bills: b4d?.payload?.bill_files }));
     await obill.context.close();
+
+    // ---- #10 (Shubhi ma'am 7 Dec; Umesh 8 Dec): "Spent by", recorded apart from "Requested by" ----
+    //   S1  a cost names who spent the money: an ERP user (spent_by = their id; the name is stored beside it) or
+    //       Other (spent_by_other = a typed name, stored as spent_by_name). It parks with them in the payload.
+    //   S2  refused with 400 and nothing parked: nobody named (no key, both blank), both named, an id that is not a
+    //       user, an inactive user, a name of 1 character or over 80. Admin too.
+    //   S3  the raiser's edit of the waiting entry can change the spender, but not clear it (400, unchanged)
+    //   S4  approval copies spent_by + spent_by_name to the ledger row; GET /api/costs and the Finance register show
+    //       it; a legacy entry with none still approves and shows "—"; the spent_by filter narrows the ledger
+    //       and the register to that person, and the per-person total is the sum of their rows
+    //   S5  GET /api/users?names=1: names of ACTIVE users only (no email, no role) for whoever may enter a cost;
+    //       refused without costs.manage
+    //   S6  screen: the form's Spent by is pre-filled with the signed-in person; Other shows a name box; Add
+    //       sends it; the ledger shows a Spent by column and filter
+    const opsUser = await rawUsers.findOne({ email: "ops@vidysea.com" });
+    const adminUser = await rawUsers.findOne({ email: "admin@vidysea.com" });
+    const goneId = new ObjectId();
+    await rawUsers.insertOne({ _id: goneId, name: `zzbox ${stamp} gone`, email: `zzbox-${stamp}-gone@example.com`, role: "Operations", active: false });
+    created.users.push(String(goneId));
+    const sBody = (k, extra = {}) => ({ entry_date: "2031-05-08", location: locA._id, category: plain._id, amount: 7601, note: tag(k), ...extra });
+    const s1u = await parkB("s1u", { ...sBody("s1u"), spent_by: String(opsUser._id) });
+    const s1o = await parkB("s1o", { ...sBody("s1o"), spent_by_other: "  Ravi   Kumar " });
+    const s1ud = s1u.id ? await reqDoc(s1u.id) : null, s1od = s1o.id ? await reqDoc(s1o.id) : null;
+    ok("S1 a cost names its spender: an ERP user parks with spent_by = the id and spent_by_name = their name; Other parks with the typed name (spaces tidied) and no id",
+      s1u.status === 202 && String(s1ud?.payload?.spent_by) === String(opsUser._id) && s1ud?.payload?.spent_by_name === opsUser.name
+        && s1o.status === 202 && !s1od?.payload?.spent_by && s1od?.payload?.spent_by_name === "Ravi Kumar" && !("spent_by_other" in (s1od?.payload ?? {})),
+      JSON.stringify({ s1u: [s1u.status, s1u.error, s1ud?.payload?.spent_by, s1ud?.payload?.spent_by_name], s1o: [s1o.status, s1o.error, s1od?.payload?.spent_by_name] }));
+    const rawPostS = async (cookie, body) => {
+      const r = await fetch(BASE + "/api/costs", { method: "POST", headers: { "Content-Type": "application/json", cookie }, body: JSON.stringify({ ...body, bill_files: [await upload(cookie === admin ? admin : ops)] }) });
+      const d = await r.json().catch(() => ({}));
+      if (d?.item?._id) created.requests.push(String(d.item._id));
+      return { status: r.status, error: d?.error };
+    };
+    created.ledgerNotes.push(tag("s2"), tag("s2a"));
+    const sBad = [
+      await rawPostS(ops, sBody("s2")),
+      await parkB("s2", { ...sBody("s2"), spent_by: "", spent_by_other: "" }),
+      await parkB("s2", { ...sBody("s2"), spent_by: String(opsUser._id), spent_by_other: "Ravi" }),
+      await parkB("s2", { ...sBody("s2"), spent_by: String(new ObjectId()) }),
+      await parkB("s2", { ...sBody("s2"), spent_by: "not-an-id" }),
+      await parkB("s2", { ...sBody("s2"), spent_by: String(goneId) }),
+      await parkB("s2", { ...sBody("s2"), spent_by_other: "R" }),
+      await parkB("s2", { ...sBody("s2"), spent_by_other: "R".repeat(81) }),
+      await rawPostS(admin, sBody("s2a")),
+    ];
+    ok("S2 refused with 400 and nothing parked or posted: nobody named, both blank, both named, not a user, not an id, an inactive user, 1 character, 81 characters; Admin too",
+      sBad.every((r) => r.status === 400 && String(r.error ?? "").length > 0)
+        && (await rawApprovals.countDocuments({ summary: { $regex: tag("s2") } })) === 0 && (await ledgerN("s2")) === 0 && (await ledgerN("s2a")) === 0,
+      JSON.stringify(sBad.map((r) => [r.status, r.error])));
+    ok("S2 the refusal for nobody named says who spent it must be given",
+      /spent/i.test(String(sBad[0].error ?? "")), String(sBad[0].error));
+    const sRev = Number(s1od?.revision ?? 0);
+    const sEdit = (rev, extra) => edit(ops, s1o.id, rev, { entry_date: "2031-05-08", location: String(locA._id), category: String(plain._id), amount: 7601, note: tag("s1o"), bill_files: s1od?.payload?.bill_files, ...extra });
+    const se1 = await sEdit(sRev, { spent_by: String(adminUser._id) });
+    const se1d = await reqDoc(s1o.id);
+    const se2 = await sEdit(Number(se1d?.revision ?? 0), { spent_by: "", spent_by_other: "" });
+    const se2d = await reqDoc(s1o.id);
+    ok("S3 the raiser's edit changes the spender (Other -> a user), and cannot clear it (400, request unchanged)",
+      se1.status === 200 && String(se1d?.payload?.spent_by) === String(adminUser._id) && se1d?.payload?.spent_by_name === adminUser.name
+        && se2.status === 400 && String(se2d?.payload?.spent_by) === String(adminUser._id) && Number(se2d?.revision) === Number(se1d?.revision),
+      JSON.stringify({ se1: [se1.status, se1.data?.error, se1d?.payload?.spent_by_name], se2: [se2.status, se2.data?.error] }));
+    // Legacy: parked with a spender, then the spender taken off in the database - what a pre-#10 entry looks like.
+    const s0 = await parkB("s0", { ...sBody("s0"), spent_by_other: "Temp" });
+    if (s0.id) await rawApprovals.updateOne({ _id: new ObjectId(s0.id) }, { $unset: { "payload.spent_by_name": "", "payload.spent_by": "" } });
+    const decided = [];
+    for (const r of [s1u, s1o, s0]) {
+      const d = await reqDoc(r.id);
+      decided.push((await req(admin, "POST", `/api/approvals/${r.id}`, { decision: "Approved", seen_revision: d?.revision })).status);
+    }
+    const [l1u, l1o, l0] = [await rawCosts.findOne({ note: tag("s1u") }), await rawCosts.findOne({ note: tag("s1o") }), await rawCosts.findOne({ note: tag("s0") })];
+    ok("S4 approval copies spent_by and spent_by_name to the ledger row; a legacy entry with none still approves, with none",
+      decided.every((s) => s < 300) && String(l1u?.spent_by) === String(opsUser._id) && l1u?.spent_by_name === opsUser.name
+        && String(l1o?.spent_by) === String(adminUser._id) && l1o?.spent_by_name === adminUser.name && !!l0 && !l0.spent_by && !l0.spent_by_name,
+      JSON.stringify({ decided, l1u: [l1u?.spent_by, l1u?.spent_by_name], l1o: [l1o?.spent_by_name], l0: !!l0 && [l0.spent_by, l0.spent_by_name] }));
+    const led = await req(admin, "GET", "/api/costs");
+    const spRow = (k) => (led.data?.items ?? []).find((e) => e.note === tag(k));
+    const opt = (led.data?.spender_options ?? []).find((o) => o.value === `u:${opsUser._id}`);
+    ok("S4 GET /api/costs carries spent_by_name on the row and offers each spender (and 'Not recorded') in spender_options",
+      spRow("s1u")?.spent_by_name === opsUser.name && !spRow("s0")?.spent_by_name && opt?.label === opsUser.name
+        && (led.data?.spender_options ?? []).some((o) => o.value === "none"),
+      JSON.stringify({ s1u: spRow("s1u")?.spent_by_name, opts: (led.data?.spender_options ?? []).slice(0, 6) }));
+    const byOps = await req(admin, "GET", `/api/costs?spent_by=${encodeURIComponent(`u:${opsUser._id}`)}`);
+    const byNone = await req(admin, "GET", "/api/costs?spent_by=none");
+    const opsRows = byOps.data?.items ?? [];
+    const opsDb = await rawCosts.find({ spent_by: opsUser._id, archived_at: { $exists: false } }).toArray();
+    ok("S4 the spent_by filter on GET /api/costs narrows to that person's rows only (count and sum match the database); 'none' gives the unrecorded ones",
+      byOps.status === 200 && opsRows.length === opsDb.length && opsRows.every((e) => String(e.spent_by?._id ?? e.spent_by) === String(opsUser._id))
+        && opsRows.reduce((s, e) => s + Number(e.amount), 0) === opsDb.reduce((s, e) => s + Number(e.amount), 0)
+        && (byNone.data?.items ?? []).some((e) => e.note === tag("s0")) && !(byNone.data?.items ?? []).some((e) => e.note === tag("s1u")),
+      JSON.stringify({ st: byOps.status, n: opsRows.length, db: opsDb.length, none: (byNone.data?.items ?? []).length }));
+    const reg = await req(admin, "GET", `/api/reports/costs?spent_by=${encodeURIComponent(`u:${opsUser._id}`)}`);
+    const regRows = reg.data?.register ?? [];
+    ok("S4 the Finance register filters by spent_by too, each row carries spent_by, and its total is that person's sum",
+      reg.status === 200 && regRows.length === opsDb.length && regRows.every((r) => r.spent_by === opsUser.name)
+        && Number(reg.data?.totals?.actual) === opsDb.reduce((s, e) => s + Number(e.amount), 0),
+      JSON.stringify({ st: reg.status, err: reg.data?.error, n: regRows.length, db: opsDb.length, total: reg.data?.totals?.actual, dbSum: opsDb.reduce((s, e) => s + Number(e.amount), 0) }));
+    const badF = await req(admin, "GET", "/api/costs?spent_by=whoever");
+    ok("S4 a spent_by filter that is not from the list is refused (400), not ignored", badF.status === 400, JSON.stringify(badF));
+    const byNoneUp = await req(admin, "GET", "/api/costs?spent_by=NONE");
+    ok("S4 the spent_by filter is case-blind as its check is: NONE gives the same rows as none",
+      byNoneUp.status === 200 && (byNoneUp.data?.items ?? []).length === (byNone.data?.items ?? []).length && (byNone.data?.items ?? []).length > 0,
+      JSON.stringify({ st: byNoneUp.status, up: (byNoneUp.data?.items ?? []).length, low: (byNone.data?.items ?? []).length }));
+    const names = await req(ops, "GET", "/api/users?names=1");
+    const nItems = names.data?.items ?? [];
+    ok("S5 GET /api/users?names=1 gives a person entering a cost the ACTIVE users' names only - no email, no role, no inactive user",
+      names.status === 200 && nItems.some((u) => String(u._id) === String(opsUser._id) && u.name === opsUser.name)
+        && !nItems.some((u) => String(u._id) === String(goneId)) && nItems.every((u) => Object.keys(u).every((k) => ["_id", "name"].includes(k)))
+        && String(names.data?.me) === String(opsUser._id),
+      JSON.stringify({ st: names.status, n: nItems.length, keys: Object.keys(nItems[0] ?? {}), me: names.data?.me }));
+    // The guard: a Center Manager's default withholds costs.manage, so the names list is refused (403), not handed out.
+    const cmEmail = `zz.box.cm.${stamp}@vidysea-test.local`;
+    const cmMade = await req(admin, "POST", "/api/users", { name: `Centre Mgr ${stamp}`, email: cmEmail, password: PW, role: "Center Manager", can_edit: true, location_scope: [locA._id] });
+    if (cmMade.data?.item?._id) created.users.push(String(cmMade.data.item._id));
+    const cmCookie = cmMade.data?.item?._id ? await login(cmEmail, PW) : null;
+    const cmNames = cmCookie ? await req(cmCookie, "GET", "/api/users?names=1") : { status: "no-user", data: cmMade.data };
+    ok("S5 the names list is refused (403) to someone without the 'Enter costs' right - it is not a user directory for everyone",
+      cmNames.status === 403 && !Array.isArray(cmNames.data?.items), JSON.stringify({ st: cmNames.status, made: cmMade.status, err: cmMade.data?.error ?? cmNames.data?.error }));
+    // S6: the screen
+    const sp = await asPage(browser, "ops@vidysea.com", PW);
+    await sp.page.goto(BASE + "/costs", { waitUntil: "networkidle" });
+    const spentSel = sp.page.locator('select[data-testid="cost-spent-by"]').first();
+    await spentSel.waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    const preset = await spentSel.inputValue().catch(() => "");
+    await spentSel.selectOption("__other").catch(() => {});
+    const otherBox = sp.page.locator('input[data-testid="cost-spent-by-other"]');
+    const otherShown = await otherBox.isVisible().catch(() => false);
+    await otherBox.fill("Field Staff Sita").catch(() => {});
+    await sp.page.locator('label:has-text("Location") select').first().selectOption(String(locA._id)).catch(() => {});
+    await sp.page.locator('[placeholder="Type to narrow the list..."]').locator("xpath=..").locator("select").selectOption(String(plain._id)).catch(() => {});
+    await sp.page.locator('label:has-text("Amount") input[type="number"]').first().fill("7605").catch(() => {});
+    await sp.page.locator('label:has-text("Description") input').first().fill(tag("s6")).catch(() => {});
+    await sp.page.locator('input[type="file"][data-testid="cost-bill-input"]').setInputFiles({ name: "s6.png", mimeType: "image/png", buffer: PNG }).catch(() => {});
+    await sp.page.locator('[data-testid="cost-bill-list"] a[href*="/api/files/"]').first().waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
+    await sp.page.getByRole("button", { name: "Add", exact: true }).click().catch(() => {});
+    const s6d = await until(() => rawApprovals.findOne({ summary: { $regex: tag("s6") } }));
+    if (s6d) created.requests.push(String(s6d._id));
+    created.ledgerNotes.push(tag("s6"));
+    ok("S6 the form's Spent by is pre-filled with the signed-in person; Other shows a name box; Add sends the typed name",
+      preset === String(opsUser._id) && otherShown && s6d?.payload?.spent_by_name === "Field Staff Sita" && !s6d?.payload?.spent_by,
+      JSON.stringify({ preset, me: String(opsUser._id), otherShown, payload: s6d?.payload && { by: s6d.payload.spent_by, name: s6d.payload.spent_by_name } }));
+    await sp.context.close();
+    const sa = await asPage(browser, "admin@vidysea.com", ADMIN_PW);
+    await sa.page.goto(BASE + "/costs", { waitUntil: "networkidle" });
+    const ledRowS = sa.page.locator("table tbody tr").filter({ hasText: tag("s1u") }).first();
+    await ledRowS.waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+    // The head of the table that row sits in (the approvals box above is a table too).
+    const head = await ledRowS.locator("xpath=ancestor::table[1]/thead").innerText().catch(() => "");
+    const ledRowTxt = await ledRowS.innerText().catch(() => "");
+    const filt = sa.page.locator('select[aria-label="Spent by filter"]');
+    const filtOpts = await filt.locator("option").allInnerTexts().catch(() => []);
+    ok("S6 All cost entries shows a Spent by column (with the name on the row) and a Spent by filter listing the spenders",
+      /spent by/i.test(head) && ledRowTxt.includes(opsUser.name) && filtOpts.includes(opsUser.name) && filtOpts.some((t) => /not recorded/i.test(t)),
+      JSON.stringify({ head: head.slice(0, 300), row: ledRowTxt.slice(0, 200), filtOpts: filtOpts.slice(0, 8) }));
+    await sa.context.close();
   });
 } catch (e) {
   ok("the suite ran without a crash", false, String(e?.stack ?? e).slice(0, 500));

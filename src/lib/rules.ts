@@ -8,7 +8,7 @@ import {
   LocationTarget, MeetingNote, Notification, Program, PublicToken, Room, Scheme, SheetChange, SLOT_OCCUPANT_FIELDS, SyncSource, TRAINER_PIPELINE, TRAINER_UNAVAILABLE_REASON, Trainer, TrainerDocument, TrainerRequest, User, WeeklyTarget,
   COST_PAYMENT_MODE, StoredFile,
 } from "@/models";
-import { isBareOtherHeadName, OTHER_HEAD_NEEDS_NAME, COST_BILL_MAX, COST_BILL_REQUIRED } from "@/lib/validate";
+import { isBareOtherHeadName, OTHER_HEAD_NEEDS_NAME, COST_BILL_MAX, COST_BILL_REQUIRED, COST_SPENT_BY_REQUIRED, COST_SPENT_BY_NAME_MAX, COST_SPENT_BY_NONE } from "@/lib/validate";
 import { audit, auditDiff } from "@/lib/audit";
 import { BATCH_STATUS_LABEL, batchStatusLabel, currentStageOf, fmtDay, HOLDS_PERSON, hasRecordedResult, isCertificateSettled, isFreshCandidate, JOURNEY_TAGS, journeyOf, reenrolEligibleFrom } from "@/lib/candidate-journey";
 import type { TargetRecon } from "@/lib/sync"; // QA-1263: the shape is sync.ts's, declared once
@@ -3151,7 +3151,7 @@ const COST_ENTRY_IMMUTABLE_FIELDS = [
   "requested_amount", "approval_request", "payment_status", "note", "vendor_payee",
   "voucher_no", "payment_mode", "bill_files", "pre_approved_applied", "pre_approved_basis",
   "pre_approved_unit", "reservation_state", "reservation_expires_at", "reservation_kind",
-  "_audit_events", "entered_by", "idempotency_key",
+  "_audit_events", "entered_by", "idempotency_key", "spent_by", "spent_by_name",
 ] as const;
 
 function stableCostValue(value: unknown): string {
@@ -3656,6 +3656,62 @@ export async function validateCostEntryInput(user: SessionUser, body: Record<str
   const bills = await validateBillFiles(user, body.bill_files, opts.selfRequestId);
   if (!bills.length) throw new HttpError(400, COST_BILL_REQUIRED);
   body.bill_files = bills;
+  await normaliseSpentBy(body);
+}
+
+// #10 (Shubhi ma'am 7 Dec; Umesh 8 Dec): who SPENT the money, apart from who entered it (entered_by, "Requested by").
+// REQUIRED, through the same two doors as the bill. The form sends ONE of: `spent_by` = an active ERP user's id, or
+// `spent_by_other` = a typed name (the person has no login). Normalised in place to what is stored and parked:
+// `spent_by` (the id, or nothing) and `spent_by_name` (the user's name at that moment, or the typed name, spaces
+// tidied). `spent_by_other` never travels further, and a `spent_by_name` sent by a client is never trusted.
+async function normaliseSpentBy(body: Record<string, any>) {
+  const id = typeof body.spent_by === "string" ? body.spent_by.trim() : body.spent_by == null ? "" : "?";
+  const other = typeof body.spent_by_other === "string" ? body.spent_by_other.replace(/\s+/g, " ").trim() : body.spent_by_other == null ? "" : "?";
+  delete body.spent_by_other;
+  delete body.spent_by_name;
+  if (id && other) throw new HttpError(400, "Pick the person who spent it, or choose Other and type a name - not both.");
+  if (id) {
+    if (!Types.ObjectId.isValid(id) || !/^[0-9a-f]{24}$/i.test(id)) throw new HttpError(400, "Choose who spent this money from the list.");
+    const person = await User.findOne({ _id: new Types.ObjectId(id), active: { $ne: false } }).select("name").lean<any>();
+    if (!person) throw new HttpError(400, "That person is not an active ERP user. Choose someone from the list, or choose Other and type the name.");
+    body.spent_by = id;
+    // Capped like a typed name: the schema allows COST_SPENT_BY_NAME_MAX, and a longer user name must not 500 the insert.
+    body.spent_by_name = (String(person.name ?? "").trim() || "Unnamed user").slice(0, COST_SPENT_BY_NAME_MAX);
+    return;
+  }
+  delete body.spent_by;
+  if (!other) throw new HttpError(400, COST_SPENT_BY_REQUIRED);
+  if (other === "?" || other.length < 2 || other.length > COST_SPENT_BY_NAME_MAX) {
+    throw new HttpError(400, `Type the name of the person who spent it (2 to ${COST_SPENT_BY_NAME_MAX} characters).`);
+  }
+  body.spent_by_name = other;
+}
+
+// #10: one key per spender for the ledger / register filter and the per-person total. An ERP user is keyed by id (so a
+// later rename does not split their spend); a typed name by the name, case-blind; an entry from before #10 is "none".
+export function costSpenderKey(e: { spent_by?: unknown; spent_by_name?: unknown }): string {
+  const by: any = e?.spent_by;
+  const id = by && typeof by === "object" && "_id" in by ? by._id : by;
+  if (id) return `u:${String(id)}`;
+  const name = String(e?.spent_by_name ?? "").trim();
+  return name ? `n:${name.toLowerCase()}` : "none";
+}
+export function costSpenderOptions(entries: any[]): { value: string; label: string }[] {
+  const seen = new Map<string, string>();
+  for (const e of entries) {
+    const k = costSpenderKey(e);
+    if (k !== "none" && !seen.has(k)) seen.set(k, String(e.spent_by_name ?? "").trim() || "Unnamed user");
+  }
+  return [
+    ...[...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)),
+    { value: "none", label: COST_SPENT_BY_NONE },
+  ];
+}
+export function filterCostsBySpender<T extends Record<string, any>>(entries: T[], spentBy?: string): T[] {
+  if (!spentBy) return entries;
+  // Case-blind like the check in parseCostFilters: "NONE" or an upper-case id means the same spender.
+  const want = /^n:/i.test(spentBy) ? `n:${spentBy.slice(2).trim().toLowerCase()}` : spentBy.toLowerCase();
+  return entries.filter((e) => costSpenderKey(e) === want);
 }
 
 // -353 (Umesh, 12 Nov): a cost entry's bill - photo or PDF - attached only BEFORE approval.
@@ -7648,6 +7704,8 @@ export type CostFilters = {
   // mtg-a3 R9: Payment Pending / Paid. R5: who approved it (a user id, "pre-approved" or "direct")
   // and the window the approval falls in. Approver filters are applied after the join below.
   payment_status?: string; approved_by?: string; approved_from?: string; approved_to?: string;
+  // #10: who spent it - "u:<user id>", "n:<typed name>" or "none" (costSpenderKey). Applied after the join, like approver.
+  spent_by?: string;
 };
 
 // mtg-a3 R5 (Umesh, 2026-10-06 meeting): "Approval" and "Approval date" (headers renamed from "Approved
@@ -7664,7 +7722,7 @@ export type CostApprovalKind = "approver" | "pre-approved" | "direct";
 export const COST_PAYMENT_FILTERS = ["Payment Pending", "Paid"] as const;
 export const COST_FILTER_KEYS = [
   "from", "to", "location", "batch", "trainer", "program", "category",
-  "payment_status", "approved_by", "approved_from", "approved_to",
+  "payment_status", "approved_by", "approved_from", "approved_to", "spent_by",
 ] as const satisfies readonly (keyof CostFilters)[];
 
 // mtg-b2 R6: the cost-head filter, read in ONE place for the Finance register, its export and the Costs
@@ -7700,6 +7758,9 @@ export function parseCostFilters(sp: URLSearchParams, keys: readonly (keyof Cost
   }
   if (filters.approved_by && !["pre-approved", "direct"].includes(filters.approved_by) && !Types.ObjectId.isValid(filters.approved_by)) {
     throw new HttpError(400, "Choose an approver from the list.");
+  }
+  if (filters.spent_by && !/^(none|u:[0-9a-f]{24}|n:.{1,80})$/i.test(filters.spent_by)) {
+    throw new HttpError(400, "Choose who spent it from the list.");
   }
   for (const k of ["from", "to", "approved_from", "approved_to"] as const) {
     const day = filters[k];
@@ -7925,7 +7986,11 @@ export async function costRollup(scope: Record<string, unknown> = {}, filters: C
   // from the narrowed set, so a filtered register and its KPIs cannot disagree.
   await stampCostApprovals(entries);
   const approverOptions = costApproverOptions(entries);
+  // #10: the spenders in this scope, offered BEFORE either the approver or the spender filter narrows them (as the
+  // Costs ledger does), so a chosen spender stays in the list whatever approver is picked; then narrow.
+  const spenderOptions = costSpenderOptions(entries);
   entries = filterCostsByApproval(entries, filters);
+  entries = filterCostsBySpender(entries, filters.spent_by);
 
   const entryIds = entries.map((e) => e._id);
   const batchIds = [...new Map(entries.filter((e) => e.batch?._id).map((e) => [String(e.batch._id), e.batch._id])).values()];
@@ -8059,6 +8124,9 @@ export async function costRollup(scope: Record<string, unknown> = {}, filters: C
       trainer: e.trainer?.name ?? "—",
       note: e.note ?? "",
       entered_by: e.entered_by?.name ?? "—",
+      // #10: who spent it (the name as recorded), "—" for an entry from before #10; the key is for the group-by.
+      spent_by: String(e.spent_by_name ?? "").trim() || "—",
+      spent_by_key: costSpenderKey(e),
       // mtg-b3: the route turns this into `is_mine` for the caller and drops it - the register's
       // row actions (edit / delete your own entry) need to know whose row it is.
       entered_by_id: e.entered_by?._id ? String(e.entered_by._id) : null,
@@ -8226,6 +8294,7 @@ export async function costRollup(scope: Record<string, unknown> = {}, filters: C
     project_report_columns: PROJECT_REPORT_COLUMNS, // QA-3034: the 18 columns, in order, for the screen and the sheet
     register,
     approver_options: approverOptions,
+    spender_options: spenderOptions, // #10: the Spent by filter's choices, same scope as approver_options
   };
 }
 

@@ -15,7 +15,7 @@ import { normalizeCan, storedCanIsUnreadable, apaarError, storedApaarIsUnreadabl
 import { activeOnly, fmtDay, hasLeft, hasRecordedResult, isCertificateSettled, isFreeToJoin, showsAfterLeaving } from "@/lib/candidate-journey";
 import { trainerSelectGroups } from "@/lib/trainer-select";
 import { slotGuidelineErrors, slotHoursPerDay } from "@/lib/slot-rules";
-import { BackLink, Btn, Chip, CopyBtn, DataTable, Drawer, ErrorBanner, Field, FilterPills, HealthBanner, NameCell, Notice, Section, ShareLinkPanel, Tabs, inputCls, statusLabel, CostHeadOptions, showNewHeadBox, CostHeadPicker, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable, BillField, BillLinks } from "@/components/ui";
+import { BackLink, Btn, Chip, CopyBtn, DataTable, Drawer, ErrorBanner, Field, FilterPills, HealthBanner, NameCell, Notice, Section, ShareLinkPanel, Tabs, inputCls, statusLabel, CostHeadOptions, showNewHeadBox, CostHeadPicker, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable, BillField, BillLinks, SpentByField, useSpenderNames, blankSpentBy, spentByReady } from "@/components/ui";
 import { Activity } from "@/components/activity";
 import { usePerms } from "@/components/shell";
 import { CandidateEditDrawer } from "@/components/candidate-edit-drawer";
@@ -6071,6 +6071,13 @@ function CostsTab({ batchId, batch, error, setError }: any) {
   const own = useOwnCostActions({ onChanged: () => load(), onError: (m) => setError(m) });
   const [editRow, setEditRow] = useState<any>(null);
   const costFormRef = useRef<HTMLDivElement>(null);
+  // #10: "Spent by" - the same shared field as /costs; a new form starts with the person entering it.
+  const spenders = useSpenderNames();
+  const blankForm = () => ({ entry_date: toInputDate(new Date()), ...blankSpentBy(spenders.me) });
+  useEffect(() => {
+    if (!spenders.me || editId) return;
+    setForm((f: any) => (f.spent_by === undefined && f.spent_by_other === undefined ? { ...f, spent_by: spenders.me } : f));
+  }, [spenders.me, editId]);
 
   const [loaded, setLoaded] = useState(false);
   const load = () => Promise.all([
@@ -6112,7 +6119,7 @@ function CostsTab({ batchId, batch, error, setError }: any) {
     // Merge, not replace: what the person already typed (vendor, voucher, payment mode, bills) stays. From an
     // approved row's edit the form held THAT row, so it starts clean instead.
     setForm((f: any) => ({
-      ...(keepBills ? f : {}), entry_date: (keepBills && f.entry_date) || toInputDate(new Date()), bill_files: keepBills ? (f.bill_files ?? []) : [],
+      ...(keepBills ? f : blankSpentBy(spenders.me)), entry_date: (keepBills && f.entry_date) || toInputDate(new Date()), bill_files: keepBills ? (f.bill_files ?? []) : [],
       new_subhead: undefined, new_head_parent: undefined,
       trainer: suggest.trainer, category: cat._id, amount: suggest.amount,
       note: `Auto-suggested: ${suggest.basis} (${suggest.name})`,
@@ -6139,7 +6146,7 @@ function CostsTab({ batchId, batch, error, setError }: any) {
     if (!reason.trim()) { setError("A reason is needed to remove a cost entry - nothing was deleted."); return; }
     try {
       await api(`/api/costs/${r._id}`, { method: "DELETE", json: { reason: reason.trim() } });
-      if (String(r._id) === editId) { setEditId(""); setForm({ entry_date: toInputDate(new Date()) }); }
+      if (String(r._id) === editId) { setEditId(""); setForm(blankForm()); }
       load();
     } catch (e: any) { setError(e.message); }
   }
@@ -6152,7 +6159,7 @@ function CostsTab({ batchId, batch, error, setError }: any) {
         const json = Object.fromEntries(Object.entries(form).filter(([, v]) => v !== "" && v !== undefined));
         const sendEdit = async (confirmApproved: boolean, mutationKey?: string) => {
           await api(`/api/costs/${editId}`, { method: "PATCH", headers: mutationKey ? { "Idempotency-Key": mutationKey } : undefined, json: { ...json, ...(editRow?.updatedAt ? { base_updated_at: editRow.updatedAt } : {}), ...(confirmApproved ? { confirm_approved: true } : {}) } });
-          setEditId(""); setEditRow(null); setForm({ entry_date: toInputDate(new Date()) }); load();
+          setEditId(""); setEditRow(null); setForm(blankForm()); load();
         };
         if (!canApproveCosts && editRow) {
           const idOf = (v: any) => String(v?._id ?? v ?? "");
@@ -6167,7 +6174,7 @@ function CostsTab({ batchId, batch, error, setError }: any) {
       await postCost(`batch-costs:${batchId}`, { ...costHeadPayload(form), batch: batchId, location: batch.location?._id ?? batch.location });
       // #11: the suggestion now only fills this form, so it is done with once its cost is actually added.
       if (suggest && form.trainer === suggest.trainer) setSuggest(null);
-      setForm({ entry_date: toInputDate(new Date()) }); load();
+      setForm(blankForm()); load();
     } catch (e: any) { setError(e.message); throw e; }
   }
   const total = items.reduce((s, i) => s + (i.amount ?? 0), 0);
@@ -6195,6 +6202,7 @@ function CostsTab({ batchId, batch, error, setError }: any) {
           { key: "payment_mode", label: "Paid how", render: (r: any) => r.payment_mode || "—", mobile: false },
           { key: "paid_on", label: "Payment date", render: (r: any) => r.paid_on ? fmtDate(r.paid_on) : "—", mobile: false },
           { key: "payment_ref", label: "Payment reference", render: (r: any) => r.payment_ref || "—", mobile: false },
+          { key: "spent_by_name", label: "Spent by", render: (r: any) => r.spent_by_name || "—", mobile: false },
           { key: "entered_by", label: "By", render: (r: any) => r.entered_by?.name, mobile: false },
           ...(canApproveCosts || items.some((i: any) => i.is_mine) ? [{
             key: "_act", label: "", minWidth: 150,
@@ -6277,9 +6285,13 @@ function CostsTab({ batchId, batch, error, setError }: any) {
         {editId
           ? <Field label="Bill"><div className="mt-1 text-sm"><BillLinks files={editRow?.bill_files} /><p className="text-xs text-gray-500">Bills cannot be changed after approval.</p></div></Field>
           : <BillField files={form.bill_files ?? []} onChange={(bill_files) => setForm((f: any) => ({ ...f, bill_files }))} onError={setError} />}
+        {/* #10: who spent the money - the same shared field as /costs; read-only once the row is approved. */}
+        {editId
+          ? <Field label="Spent by"><div className="mt-1 text-sm">{editRow?.spent_by_name || "—"}</div></Field>
+          : <SpentByField value={form.spent_by} other={form.spent_by_other} people={spenders.items} onChange={(v) => setForm((f: any) => ({ ...f, ...v }))} />}
         <div className="flex flex-wrap items-end gap-2 md:col-span-5">
-          <Btn feedback resetKey={JSON.stringify(form)} onClick={save} disabled={!costHeadReady(form, cats, !!editId) || !form.amount || !String(form.note ?? "").trim() || (!editId && !form.bill_files?.length)}>{editId ? "Save" : "Add Cost"}</Btn>
-          {editId && <Btn kind="ghost" onClick={() => { setEditId(""); setForm({ entry_date: toInputDate(new Date()) }); }}>Cancel</Btn>}
+          <Btn feedback resetKey={JSON.stringify(form)} onClick={save} disabled={!costHeadReady(form, cats, !!editId) || !form.amount || !String(form.note ?? "").trim() || (!editId && !form.bill_files?.length) || (!editId && !spentByReady(form))}>{editId ? "Save" : "Add Cost"}</Btn>
+          {editId && <Btn kind="ghost" onClick={() => { setEditId(""); setForm(blankForm()); }}>Cancel</Btn>}
         </div>
       </div>
     </Section>

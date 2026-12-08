@@ -454,6 +454,14 @@ export function costHeadNameProblem(v: unknown): string | null {
 // the server check (validateBillFiles, lib/rules.ts) and the shared form field (BillField, components/ui.tsx).
 export const COST_BILL_MAX = 3;
 export const COST_BILL_REQUIRED = "Attach the bill (photo or PDF) for this cost - every cost entry needs one.";
+// #10 (Shubhi ma'am's 7 Dec requirement; Umesh 8 Dec): "Spent by" - the person who actually spent the money, kept
+// apart from "Requested by" (entered_by, who typed the entry), so spend per person (travel, say) can be seen. REQUIRED
+// on a new cost entry and on the raiser's edit of a waiting one: an active ERP user picked from the list, or Other
+// with a typed name. Shared by the server (validateCostEntryInput) and both cost forms (SpentByField).
+export const COST_SPENT_BY_REQUIRED = "Say who spent this money: pick the person, or choose Other and type their name.";
+export const COST_SPENT_BY_NAME_MAX = 80;
+// The register's word for an entry made before #10 (nobody recorded who spent it), and the filter value for it.
+export const COST_SPENT_BY_NONE = "Not recorded";
 export const OTHER_HEAD_NEEDS_NAME = "Name the new head for this cost - a cost cannot be filed under \"Others\" itself.";
 export function isBareOtherHeadName(v: unknown): boolean {
   return OTHER_HEAD_RE.test(normalizeCostHeadName(v));

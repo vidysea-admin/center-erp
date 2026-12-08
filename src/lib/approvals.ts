@@ -1192,7 +1192,9 @@ export async function withdrawApproval(requestId: string, user: SessionUser, rea
 // the edit bumps `revision`. The approver side has the mirror guard: a decision carrying `seen_revision`
 // refuses a version the approver did not see (decideApproval). initiator, approvers, createdAt, status stay.
 // -353: bill_files too - while the request waits, the raiser may add or remove the bill (Umesh: only before approval).
-const PENDING_COST_EDIT_FIELDS = ["entry_date", "location", "batch", "trainer", "category", "amount", "note", "vendor_payee", "voucher_no", "payment_mode", "bill_files"] as const;
+// #10: spent_by / spent_by_other too - the raiser may change who spent it (never clear it); validateCostEntryInput
+// turns them into spent_by + spent_by_name, so a spent_by_name sent here is never taken.
+const PENDING_COST_EDIT_FIELDS = ["entry_date", "location", "batch", "trainer", "category", "amount", "note", "vendor_payee", "voucher_no", "payment_mode", "bill_files", "spent_by", "spent_by_other"] as const;
 export async function editPendingCostRequest(requestId: string, user: SessionUser, baseRevision: unknown, entry: unknown) {
   const notFound = () => new HttpError(404, "Approval request not found");
   if (!Types.ObjectId.isValid(String(requestId))) throw notFound();
@@ -1228,7 +1230,7 @@ export async function editPendingCostRequest(requestId: string, user: SessionUse
       continue;
     }
     if (typeof v !== "string") throw new HttpError(400, `${k} must be text.`);
-    if (["location", "batch", "trainer", "category"].includes(k) && !Types.ObjectId.isValid(v)) throw new HttpError(400, `${k} is not a valid id.`);
+    if (["location", "batch", "trainer", "category", "spent_by"].includes(k) && !Types.ObjectId.isValid(v)) throw new HttpError(400, `${k} is not a valid id.`);
     if (k === "entry_date" && Number.isNaN(new Date(v).getTime())) throw new HttpError(400, "entry_date is not a valid date.");
     body[k] = v;
   }

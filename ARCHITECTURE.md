@@ -647,6 +647,20 @@ Pending/Applying request's `payload.bill_files`. `maskApprovalMoney` swaps the l
 without `finance.view` (a bill shows the amount); the raiser's own views put the links back. The delete snapshot
 (`costDeletionSnapshot`) is unchanged and does not carry the bills.
 
+**Spent by (#10, Shubhi ma'am 7 Dec + Umesh 8 Dec), apart from "Requested by" (`entered_by`).**
+`CostEntry.spent_by` (a User id) + `spent_by_name` (the name, always stored; for "Other" it is the only value). A new
+entry must say who spent it: `normaliseSpentBy` (end of `validateCostEntryInput`, so both doors) takes EITHER
+`spent_by` = an active user's id OR `spent_by_other` = a typed name (2 to `COST_SPENT_BY_NAME_MAX` = 80 characters,
+spaces tidied), never both, else 400 `COST_SPENT_BY_REQUIRED`; it writes `spent_by_name` itself (a client cannot
+set it). The form field is ONE component, `SpentByField` (+ `useSpenderNames`, `blankSpentBy`, `spentByReady`, in
+`components/ui.tsx`), on BOTH cost forms (pinned by QA-1828b), pre-filled with the person entering; its list is
+`GET /api/users?names=1` (costs.manage; names and ids of active users only). The field travels exactly as
+`bill_files` does (postCostEntry, both replay sites, `PENDING_COST_EDIT_FIELDS` + `spent_by_other`,
+`COST_ENTRY_IMMUTABLE_FIELDS`) and is likewise kept OUT of every post-approval edit path. Old entries have neither:
+they show "—" and filter as "Not recorded" (`COST_SPENT_BY_NONE`). Filter `spent_by` = `u:<id>` / `n:<name>` /
+`none` (`parseCostFilters`; options from `costSpenderOptions`, applied by `filterCostsBySpender`) on `GET /api/costs`
+and the Finance register (`costRollup`, which also gives each register row `spent_by`); the Excel export has the column.
+
 ### 3.0c "The earliest a centre could start" — collapsed in -168 (QA-509)
 
 **FOUR implementations, and the concept was not on this map at all** — which is how it reached four.

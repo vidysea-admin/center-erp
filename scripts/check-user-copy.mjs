@@ -3730,6 +3730,12 @@ for (const file of walk(root)) {
         if (!/<BillField\b/.test(src[i])) missing.push(`${rel} cannot attach a bill, and the server requires one`);
         if (/function BillField\b/.test(src[i])) missing.push(`${rel} carries its own copy of BillField - use the shared one in components/ui.tsx`);
       }
+      // #10 (Shubhi ma'am 7 Dec; Umesh 8 Dec): "Spent by" is REQUIRED on a new cost, so both forms carry the ONE
+      // shared SpentByField (ui.tsx) - a form without it has an Add button that can only fail.
+      for (const [i, rel] of forms.entries()) {
+        if (!/<SpentByField\b/.test(src[i])) missing.push(`${rel} cannot say who spent the money, and the server requires it`);
+        if (/function SpentByField\b/.test(src[i])) missing.push(`${rel} carries its own copy of SpentByField - use the shared one in components/ui.tsx`);
+      }
       if (!typed.size) {
         pushStructural("QA-1828b: this pin found no typed fields on " + forms[0] + " - its own detection has drifted, so it is measuring nothing.");
       } else if (missing.length) {

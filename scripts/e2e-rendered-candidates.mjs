@@ -2948,13 +2948,18 @@ for (const r of results) {
       for (let i = 0; i < 40 && !sent; i++) {
         const led = await rawCosts.findOne({ batch: new ObjectId(String(batch._id)), amount: FEE, note: { $regex: "Auto-suggested" } });
         const parked = led ? null : await rawApprovals.findOne({ "payload.amount": FEE, "payload.note": { $regex: "Auto-suggested" } });
-        if (led) sent = { where: "ledger", bills: led.bill_files, trainer: String(led.trainer ?? "") };
-        else if (parked) sent = { where: "waiting", bills: parked.payload?.bill_files, trainer: String(parked.payload?.trainer ?? "") };
+        if (led) sent = { where: "ledger", bills: led.bill_files, trainer: String(led.trainer ?? ""), spentBy: String(led.spent_by ?? ""), spentName: led.spent_by_name ?? "" };
+        else if (parked) sent = { where: "waiting", bills: parked.payload?.bill_files, trainer: String(parked.payload?.trainer ?? ""), spentBy: String(parked.payload?.spent_by ?? ""), spentName: parked.payload?.spent_by_name ?? "" };
         else await new Promise((r) => setTimeout(r, 500));
       }
       ok("#11 with a bill attached Add Cost is enabled and sends the trainer fee WITH its bill and the trainer",
         enabledWithBill === true && Array.isArray(sent?.bills) && sent.bills.length === 1 && sent.trainer === String(trainer._id),
         JSON.stringify({ enabledWithBill, sent }));
+      // #10 (Shubhi ma'am 7 Dec; Umesh 8 Dec): the batch tab is the second cost form, so it records Spent by too -
+      // left as pre-filled, that is the signed-in person.
+      const signedIn = sent?.spentBy ? await rawDb.collection("users").findOne({ _id: new ObjectId(sent.spentBy) }) : null;
+      ok("#10 the batch Costs tab sends Spent by, pre-filled with the signed-in person (id and name)",
+        !!signedIn && sent.spentName === signedIn.name, JSON.stringify({ spentBy: sent?.spentBy, spentName: sent?.spentName, user: signedIn?.name }));
     }
 
     // QA-2561: the two FINANCE screens had no narrow-width assertion at all. QA-2557 was a real

@@ -3,7 +3,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { api, fmtDate, fmtDT, postCost, toInputDate, offerable, canDecideCostApprovals, parsePartialAmount, partialAmountTypingOk, partialAmountPasteBlocked, PARTIAL_AMOUNT_UNCLEAR } from "@/lib/client";
-import { Btn, Chip, DataTable, ErrorBanner, Field, Section, Tabs, inputCls, CostHeadPicker, CostHeadFilter, costHeadApprovalNote, parkedCostHeadNote, showNewHeadBox, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable, WithdrawRequestButton, approvalStatusLabel, BillLinks, BillField } from "@/components/ui";
+import { Btn, Chip, DataTable, ErrorBanner, Field, Section, Tabs, inputCls, CostHeadPicker, CostHeadFilter, costHeadApprovalNote, parkedCostHeadNote, showNewHeadBox, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable, WithdrawRequestButton, approvalStatusLabel, BillLinks, BillField, SpentByField, useSpenderNames, blankSpentBy, spentByReady } from "@/components/ui";
 import { usePerms } from "@/components/shell";
 import { Activity } from "@/components/activity";
 import { paymentStatusLabel } from "@/lib/user-copy";
@@ -29,11 +29,12 @@ function CostsInner() {
   const fAppFrom = sp.get("approved_from") ?? "";
   const fAppTo = sp.get("approved_to") ?? "";
   const fCat = sp.get("category") ?? ""; // mtg-b2 R6: a head, or one subhead of it
+  const fSpent = sp.get("spent_by") ?? ""; // #10: who spent the money (u:<id> / n:<name> / none)
   const ledgerQs = new URLSearchParams(
-    Object.entries({ location: fLoc, batch: fBatch, category: fCat, payment_status: fPay, approved_by: fApprover, approved_from: fAppFrom, approved_to: fAppTo })
+    Object.entries({ location: fLoc, batch: fBatch, category: fCat, payment_status: fPay, approved_by: fApprover, approved_from: fAppFrom, approved_to: fAppTo, spent_by: fSpent })
       .filter(([, v]) => v) as [string, string][],
   ).toString();
-  const setFilter = (k: "location" | "batch" | "category" | "payment_status" | "approved_by" | "approved_from" | "approved_to", v: string) => {
+  const setFilter = (k: "location" | "batch" | "category" | "payment_status" | "approved_by" | "approved_from" | "approved_to" | "spent_by", v: string) => {
     const next = new URLSearchParams(ledgerQs);
     if (v) next.set(k, v); else next.delete(k);
     const tabQ = sp.get("tab") ? `tab=${sp.get("tab")}&` : "";
@@ -73,6 +74,10 @@ function CostsInner() {
   const [batches, setBatches] = useState<any[]>([]);
   const [trainers, setTrainers] = useState<any[]>([]);
   const [form, setForm] = useState<any>({ entry_date: toInputDate(new Date()) });
+  // #10: the people "Spent by" offers, and who is signed in - a new form starts with the person entering it.
+  const spenders = useSpenderNames(permsLoaded && canManageCosts);
+  const blankForm = () => ({ entry_date: toInputDate(new Date()), ...blankSpentBy(spenders.me) });
+  const [spenderOptions, setSpenderOptions] = useState<{ value: string; label: string }[]>([]);
   const [editId, setEditId] = useState("");
   // -352 (Umesh, 12 Nov): Edit beside Withdraw. The raiser's own Pending cost request (not a ledger row) is
   // open in the form; Save sends PATCH /api/approvals/[id] {action:"edit"} pinned to the version opened.
@@ -98,7 +103,7 @@ function CostsInner() {
     api("/api/approvals?mine=1").then((d) => setMine((d.items ?? []).filter((i: any) => ["cost.post", "costcategory.create"].includes(i.action)))),
     asPostOnly
       ? Promise.resolve()
-      : api(`/api/costs${ledgerQs ? `?${ledgerQs}` : ""}`).then((d) => { setCosts(d.items); setApproverOptions(d.approver_options ?? []); }),
+      : api(`/api/costs${ledgerQs ? `?${ledgerQs}` : ""}`).then((d) => { setCosts(d.items); setApproverOptions(d.approver_options ?? []); setSpenderOptions(d.spender_options ?? []); }),
     asPostOnly ? Promise.resolve() : api("/api/invoices").then((d) => setInvoices(d.items)),
     // mtg-b3: the caller's own entries (a creator has no ledger) and the soft-deleted ones to restore.
     canManageCosts ? api("/api/costs?mine=1").then((d) => setOwnRows(d.items ?? [])) : Promise.resolve(),
@@ -111,6 +116,11 @@ function CostsInner() {
   // Wait for the RIGHTS, not the session (QA-1825) — the first paint does not know them yet, and
   // firing the ledger fetch for a post-only user would just banner their own 403 at them.
   useEffect(() => { if (permsLoaded) load(postOnly); }, [permsLoaded, postOnly, ledgerQs, canManageCosts]);
+  // #10: once we know who is signed in, an untouched new form says they spent it (they can change it).
+  useEffect(() => {
+    if (!spenders.me || editId || editRequestId) return;
+    setForm((f: any) => (f.spent_by === undefined && f.spent_by_other === undefined ? { ...f, spent_by: spenders.me } : f));
+  }, [spenders.me, editId, editRequestId]);
 
   // QA-2483: the finance register's Edit lands here with ?edit=<id>. It opens the row in the form
   // ONLY once the ledger has actually arrived and only for someone who may correct it - otherwise
@@ -141,7 +151,7 @@ function CostsInner() {
         const sendEdit = async (confirmApproved: boolean, mutationKey?: string) => {
           const res: any = await api(`/api/costs/${editId}`, { method: "PATCH", headers: mutationKey ? { "Idempotency-Key": mutationKey } : undefined, json: { ...json, ...(editRow?.updatedAt ? { base_updated_at: editRow.updatedAt } : {}), ...(confirmApproved ? { confirm_approved: true } : {}) } });
           if (res?.queued) setNotice("Sent back to the Admin for approval - the entry stays as it is until it is approved.");
-          setForm({ entry_date: toInputDate(new Date()) }); setEditId(""); setEditRow(null); load(postOnly);
+          setForm(blankForm()); setEditId(""); setEditRow(null); load(postOnly);
         };
         if (!canApproveCosts && editRow) {
           // Your own entry. If a person has already approved it, the dialog asks first (the server asks too).
@@ -161,7 +171,7 @@ function CostsInner() {
         const res = await postCost("costs-page", { ...costHeadPayload(form), location: form.location || undefined, trainer: form.trainer || undefined });
         if (res.queued) setNotice("Sent to the Admin for approval — it will leave My submissions once decided.");
       }
-      setForm({ entry_date: toInputDate(new Date()) }); setEditId(""); load(postOnly);
+      setForm(blankForm()); setEditId(""); load(postOnly);
     } catch (e: any) { setError(e.message); throw e; }
   }
 
@@ -183,12 +193,14 @@ function CostsInner() {
         vendor_payee: p.vendor_payee ?? "", voucher_no: p.voucher_no ?? "", payment_mode: p.payment_mode ?? "",
         // -353: the bills on the waiting entry come back with it, so Save keeps them unless removed here.
         bill_files: Array.isArray(p.bill_files) ? p.bill_files.map(String) : [],
+        // #10: who spent it, as the waiting entry says (a person, or the typed name; an old entry has neither).
+        ...(p.spent_by ? { spent_by: id(p.spent_by) } : p.spent_by_name ? { spent_by_other: String(p.spent_by_name) } : {}),
       });
       scrollToForm();
     } catch (e: any) { setError(e.message); load(postOnly); }
   }
   function closeRequestEdit() {
-    setEditRequestId(""); setEditRequestRevision(0); setForm({ entry_date: toInputDate(new Date()) });
+    setEditRequestId(""); setEditRequestRevision(0); setForm(blankForm());
   }
 
   function openEdit(r: any) {
@@ -226,7 +238,7 @@ function CostsInner() {
     if (!reason.trim()) { setError("A reason is needed to remove a cost entry — nothing was deleted."); return; }
     try {
       await api(`/api/costs/${id}`, { method: "DELETE", json: { reason: reason.trim() } });
-      setForm({ entry_date: toInputDate(new Date()) }); setEditId(""); load(postOnly);
+      setForm(blankForm()); setEditId(""); load(postOnly);
     } catch (e: any) { setError(e.message); }
   }
 
@@ -242,7 +254,7 @@ function CostsInner() {
         },
       });
       setNotice("Payment recorded with its date, reference and actor.");
-      setForm({ entry_date: toInputDate(new Date()) }); setEditId(""); load(postOnly);
+      setForm(blankForm()); setEditId(""); load(postOnly);
     } catch (e: any) { setError(e.message); throw e; }
   }
 
@@ -316,6 +328,11 @@ function CostsInner() {
               {editId
                 ? <Field label="Bill"><div className="mt-1 text-sm"><BillLinks files={editRow?.bill_files} /><p className="text-xs text-gray-500">Bills cannot be changed after approval.</p></div></Field>
                 : <BillField files={form.bill_files ?? []} onChange={(bill_files) => setForm((f: any) => ({ ...f, bill_files }))} onError={setError} />}
+              {/* #10 (Shubhi ma'am 7 Dec; Umesh 8 Dec): who SPENT the money, apart from who enters it. Required on a new or
+                  waiting entry; on an approved row it is read-only (no post-approval path changes it). */}
+              {editId
+                ? <Field label="Spent by"><div className="mt-1 text-sm">{editRow?.spent_by_name || "—"}</div></Field>
+                : <SpentByField value={form.spent_by} other={form.spent_by_other} people={spenders.items} onChange={(v) => setForm((f: any) => ({ ...f, ...v }))} />}
               {editId && canApproveCosts && (
                 <>
                   <Field label="Payment date (today if left blank)"><input type="date" className={inputCls} value={form.paid_on ?? ""} onChange={(e) => setForm({ ...form, paid_on: e.target.value })} /></Field>
@@ -351,8 +368,8 @@ function CostsInner() {
                   immediately beside the primary Save, while an ordinary frequent action was stranded
                   at the clipped end. `ml-auto` splits them - Delete now sits furthest from Save. */}
               <div className="flex flex-wrap items-end gap-2 md:col-span-6">
-                <Btn feedback resetKey={JSON.stringify(form)} onClick={addCost} disabled={!costHeadReady(form, cats, !!editId || !!editRequestId) || !form.amount || !String(form.note ?? "").trim() || (!editId && !form.bill_files?.length)}>{editId || editRequestId ? "Save" : "Add"}</Btn>
-                {editId && <Btn kind="ghost" onClick={() => { setEditId(""); setEditRow(null); setForm({ entry_date: toInputDate(new Date()) }); }}>Cancel</Btn>}
+                <Btn feedback resetKey={JSON.stringify(form)} onClick={addCost} disabled={!costHeadReady(form, cats, !!editId || !!editRequestId) || !form.amount || !String(form.note ?? "").trim() || (!editId && !form.bill_files?.length) || (!editId && !spentByReady(form))}>{editId || editRequestId ? "Save" : "Add"}</Btn>
+                {editId && <Btn kind="ghost" onClick={() => { setEditId(""); setEditRow(null); setForm(blankForm()); }}>Cancel</Btn>}
                 {editRequestId && <Btn kind="ghost" onClick={closeRequestEdit}>Cancel</Btn>}
                 {editId && canApproveCosts && (
                   <span className="flex flex-wrap items-end gap-2 md:ml-auto">
@@ -528,6 +545,15 @@ function CostsInner() {
                   {approverOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
+              {/* #10: who spent the money - the people found in the ledger, plus "Not recorded" for entries made before #10. */}
+              <label className="text-xs text-gray-500">Spent by
+                <select value={fSpent} onChange={(e) => setFilter("spent_by", e.target.value)} aria-label="Spent by filter"
+                  className="mt-1 block w-full min-w-0 max-w-[13rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm">
+                  <option value="">All</option>
+                  {spenderOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  {fSpent && !spenderOptions.some((o) => o.value === fSpent) && <option value={fSpent}>The chosen person (no entries in this view)</option>}
+                </select>
+              </label>
               <label className="text-xs text-gray-500">Approval date from
                 <input type="date" value={fAppFrom} onChange={(e) => setFilter("approved_from", e.target.value)} aria-label="Approval date from"
                   className="mt-1 block w-full min-w-0 max-w-[10rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm" />
@@ -561,6 +587,8 @@ function CostsInner() {
                       ? <span className="text-xs text-gray-500">{/from (AVPL [\w -]+)/.exec(r.note ?? "")![1]}</span>
                       : <span className="text-gray-400">—</span>),
                 },
+                // #10: who spent the money (it can differ from who requested it); "—" on entries made before #10.
+                { key: "spent_by_name", label: "Spent by", sortable: true, filterable: true, sortValue: (r: any) => r.spent_by_name ?? "", filterText: (r: any) => r.spent_by_name ?? "—", render: (r: any) => r.spent_by_name || <span className="text-gray-400">—</span> },
                 // mtg-a3 R5: from the same stamp as the Finance register and the Excel export.
                 { key: "approved_by", label: "Approval", sortable: true, filterable: true, sortValue: (r: any) => r.approved_by ?? "", render: (r: any) => r.approved_by ?? "—" },
                 { key: "approved_on", label: "Approval date", sortable: true, mobile: false, sortValue: (r: any) => r.approved_on ? new Date(r.approved_on).getTime() : null, render: (r: any) => r.approved_on ? fmtDate(r.approved_on) : "—" },
@@ -774,6 +802,8 @@ function CostApprovalBox({ me, role, setError, onDecided }: { me: string; role: 
                             <span className="text-gray-500">{r.status === "Rejected" || r.status === "Cancelled" ? "Reason: " : "Note: "}</span>{r.decision_note}
                           </div>
                         ) : null}
+                        {/* #10: the approver sees who spent the money, apart from who requested it. */}
+                        {!r.payload?.kind && r.payload?.spent_by_name && <div className="mt-1 text-xs text-gray-700"><span className="text-gray-500">Spent by: </span>{r.payload.spent_by_name}</div>}
                         {/* -353: the approver sees the bill (or that there is none) before deciding. */}
                         {!r.payload?.kind && <div className="mt-1 text-xs text-gray-700"><BillLinks files={r.payload?.bill_files} count={r.payload?.bill_count} none="No bill attached" /></div>}
                         {["Applying", "Approved"].includes(r.status) && r.approved_amount !== undefined ? (

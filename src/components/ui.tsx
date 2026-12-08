@@ -6,7 +6,7 @@ import { IconTrendDown, IconTrendUp } from "@/components/icons";
 import { api, clearCostIdempotencyKey, costIdempotencyKey, sourceLink } from "@/lib/client";
 import { plain } from "@/lib/user-copy";
 import { BATCH_STATUS_LABEL, SIGNOFF_PENDING_LABEL, batchStatusLabel } from "@/lib/candidate-journey";
-import { OTHER_HEAD_RE, OTHER_HEAD_NEEDS_NAME, costHeadNameProblem, approvedCostSentence, costIsApproved, COST_BILL_MAX } from "@/lib/validate";
+import { OTHER_HEAD_RE, OTHER_HEAD_NEEDS_NAME, costHeadNameProblem, approvedCostSentence, costIsApproved, COST_BILL_MAX, COST_SPENT_BY_NAME_MAX } from "@/lib/validate";
 import { uploadWithRetry } from "@/lib/upload";
 
 // 2026-08-14 (Umesh): "jahan bhi table se andar jaate hain, back button hi nahi hai" —
@@ -1712,6 +1712,56 @@ export function BillField({ files, onChange, onError }: { files: string[]; onCha
           </span>
         ))}
       </div>
+    </Field>
+  );
+}
+
+// #10 (Shubhi ma'am 7 Dec; Umesh 8 Dec): "Spent by" - who actually spent the money, apart from "Requested by" (who
+// typed the entry). ONE component for BOTH cost forms (/costs and the batch Costs tab), pinned by check-user-copy.
+// The choice is an active ERP user (GET /api/users?names=1, names only) or Other with a typed name. The form holds
+// `spent_by` (a user id) or `spent_by_other` (the typed name, "" while Other is chosen but empty) - never both; the
+// server turns them into spent_by + spent_by_name (validateCostEntryInput). A new form is pre-filled with the person
+// entering (`me`), via blankSpentBy.
+export const SPENT_BY_OTHER = "__other";
+export type SpenderNames = { items: { _id: string; name: string }[]; me: string };
+export function useSpenderNames(enabled = true): SpenderNames {
+  const [names, setNames] = useState<SpenderNames>({ items: [], me: "" });
+  useEffect(() => {
+    if (!enabled) return;
+    api("/api/users?names=1").then((d: any) => setNames({ items: d.items ?? [], me: String(d.me ?? "") })).catch(() => {});
+  }, [enabled]);
+  return names;
+}
+export const blankSpentBy = (me: string) => (me ? { spent_by: me } : {});
+export const spentByReady = (f: { spent_by?: string; spent_by_other?: string }) =>
+  !!f.spent_by || String(f.spent_by_other ?? "").replace(/\s+/g, " ").trim().length >= 2;
+export function SpentByField({ value, other, people, onChange }: {
+  value?: string; other?: string; people: { _id: string; name: string }[];
+  onChange: (v: { spent_by?: string; spent_by_other?: string }) => void;
+}) {
+  const choice = value ? value : other !== undefined ? SPENT_BY_OTHER : "";
+  return (
+    <Field label="Spent by" required>
+      <select data-testid="cost-spent-by" className={inputCls} value={choice}
+        onChange={(e) => {
+          const v = e.target.value;
+          onChange(v === SPENT_BY_OTHER ? { spent_by: undefined, spent_by_other: "" } : { spent_by: v || undefined, spent_by_other: undefined });
+        }}>
+        <option value="">Choose who spent it…</option>
+        {people.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
+        {/* A waiting entry can name someone who has since been deactivated: show that, rather than a blank pick that
+            still holds their id (the server refuses it with the same reason). */}
+        {value && people.length > 0 && !people.some((p) => p._id === value) && <option value={value}>No longer an active user - choose again</option>}
+        <option value={SPENT_BY_OTHER}>Other (type the name)</option>
+      </select>
+      {choice === SPENT_BY_OTHER && (
+        <input data-testid="cost-spent-by-other" className={inputCls + " mt-1"} maxLength={COST_SPENT_BY_NAME_MAX}
+          placeholder="Name of the person who spent it" value={other ?? ""}
+          onChange={(e) => onChange({ spent_by: undefined, spent_by_other: e.target.value })} />
+      )}
+      {!spentByReady({ spent_by: value, spent_by_other: other }) && (
+        <span className="mt-1 block text-xs text-gray-500">Required: who spent this money (it can differ from who enters it).</span>
+      )}
     </Field>
   );
 }

@@ -524,6 +524,9 @@ export const POST = apiHandler(async (req: NextRequest, ctx: { params: Promise<{
         payment_mode: p.payment_mode || undefined,
         // -353: the bill travels to the ledger in BOTH replay sites (here and the plain cost.post one below).
         ...(Array.isArray(p.bill_files) && p.bill_files.length ? { bill_files: p.bill_files.map(String) } : {}),
+        // #10: who spent it, as checked when the request was raised (a pre-#10 request has neither).
+        ...(p.spent_by && Types.ObjectId.isValid(String(p.spent_by)) ? { spent_by: new Types.ObjectId(String(p.spent_by)) } : {}),
+        ...(p.spent_by_name ? { spent_by_name: String(p.spent_by_name) } : {}),
         pre_approved_applied: false,
         reservation_state: stagedCategory ? "Pending" : "Applied",
         ...(stagedCategory ? { reservation_kind: "ApprovalHead" } : {}),
@@ -619,6 +622,9 @@ export const POST = apiHandler(async (req: NextRequest, ctx: { params: Promise<{
         payment_mode: p.payment_mode || undefined,
         // -353: the bill, as the new-head replay above does.
         ...(Array.isArray(p.bill_files) && p.bill_files.length ? { bill_files: p.bill_files.map(String) } : {}),
+        // #10: who spent it, as checked when the request was raised (a pre-#10 request has neither).
+        ...(p.spent_by && Types.ObjectId.isValid(String(p.spent_by)) ? { spent_by: new Types.ObjectId(String(p.spent_by)) } : {}),
+        ...(p.spent_by_name ? { spent_by_name: String(p.spent_by_name) } : {}),
         // An entry that went through the queue was NOT pre-approved - somebody decided it. The basis
         // is still recorded, because it is what they decided against.
         pre_approved_applied: false,

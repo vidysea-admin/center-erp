@@ -3,7 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireEdit, isScoped, locationFilter, assertLocationInScope, readJson, HttpError } from "@/lib/authz";
 import { requirePerm, requireFinance, hasPermission, maskApprovalMoney, FINANCE_VIEW } from "@/lib/permissions";
 import { CostEntry, CostCategory, Batch, ApprovalRequest } from "@/models";
-import { assertBatchInScope, assertFilableCostHead, assertTrainerInScope, validateCostEntryInput, awaitPriorCostPost, createBatchScopedCostEntryIdempotently, costApproverOptions, evaluatePreApproval, expandCostCategoryFilter, filterCostsByApproval, findPriorCostPost, isIdempotencyKeyCollision, parseCostFilters, scopedIdempotencyKey, stampCostApprovals, type SettledCostPost } from "@/lib/rules";
+import { assertBatchInScope, assertFilableCostHead, assertTrainerInScope, validateCostEntryInput, awaitPriorCostPost, createBatchScopedCostEntryIdempotently, costApproverOptions, costSpenderOptions, filterCostsBySpender, evaluatePreApproval, expandCostCategoryFilter, filterCostsByApproval, findPriorCostPost, isIdempotencyKeyCollision, parseCostFilters, scopedIdempotencyKey, stampCostApprovals, type SettledCostPost } from "@/lib/rules";
 import { financeAuditEvent, flushPendingFinanceAuditEvents, requireApproval, requireHeadApproval, settleFinanceAuditEvents } from "@/lib/approvals";
 import { audit } from "@/lib/audit";
 import { coerceExtras } from "@/app/api/master-lists/[list]/route";
@@ -49,7 +49,7 @@ export const GET = apiHandler(async (req: NextRequest) => {
   }
   // mtg-a3 R9 / R5: Payment Pending / Paid, and who approved it - read by the SAME parser the
   // register uses, and the approval columns are stamped by the SAME function (stampCostApprovals).
-  const extra = parseCostFilters(sp, ["from", "to", "category", "payment_status", "approved_by", "approved_from", "approved_to"]);
+  const extra = parseCostFilters(sp, ["from", "to", "category", "payment_status", "approved_by", "approved_from", "approved_to", "spent_by"]);
   await flushPendingFinanceAuditEvents().catch(() => {});
   if (extra.payment_status) filter.payment_status = extra.payment_status;
   // mtg-b2 R6: head or subhead, read by the SAME function the Finance register and its export use.
@@ -79,8 +79,10 @@ export const GET = apiHandler(async (req: NextRequest) => {
     e.edit_pending = waitingIds.has(String(e._id));
   }
   const approver_options = costApproverOptions(found);
-  const items = filterCostsByApproval(found, extra);
-  return NextResponse.json({ items, approver_options });
+  // #10: the Spent by filter - its choices come from the same rows (before it narrows them), as approver_options do.
+  const spender_options = costSpenderOptions(found);
+  const items = filterCostsBySpender(filterCostsByApproval(found, extra), extra.spent_by);
+  return NextResponse.json({ items, approver_options, spender_options });
 });
 
 export const POST = apiHandler(async (req: NextRequest) => {
@@ -295,6 +297,9 @@ async function postCostEntry(user: Awaited<ReturnType<typeof requireUser>>, body
     ...(Array.isArray(body.bill_files) && body.bill_files.length ? { bill_files: body.bill_files } : {}),
     _audit_events: [createdEvent(costEntryId)],
     entered_by: new Types.ObjectId(String(user.id)),
+    // #10: who spent it, checked and normalised by validateCostEntryInput (required, so spent_by_name is always here).
+    ...(body.spent_by ? { spent_by: new Types.ObjectId(String(body.spent_by)) } : {}),
+    ...(body.spent_by_name ? { spent_by_name: String(body.spent_by_name) } : {}),
     ...(idemKey ? { idempotency_key: idemKey } : {}),
   };
   const auditFailure = isTestDb && body._test_fail_audit_before_insert === true

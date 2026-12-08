@@ -66,7 +66,23 @@ export async function attachCostBill(page, name = "bill.png") {
 // A caller who cannot upload (a view-only user, whose refusal is the thing being tested) gets the body back unchanged,
 // so the POST still reaches the door and its own 403 is asserted - the helper never turns a refusal into a crash.
 export async function withCostBill(cookie, method, path, body, base = BASE) {
+  body = withSpentBy(method, path, body);
   try { return await attachBillIfMissing(cookie, method, path, body, base); } catch { return body; }
+}
+// #10 (Shubhi ma'am 7 Dec, Umesh 8 Dec): "Spent by" is REQUIRED on a new cost entry and on the raiser's edit of a
+// waiting one. A cost body that names neither spent_by nor spent_by_other gets the free-text spender below; a body
+// that sets either key (even to "") is sent exactly as written - that is how the refusal tests say "nobody".
+export const E2E_SPENDER = "E2E Spender";
+function withSpentBy(method, path, body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+  const p = String(path).split("?")[0];
+  const named = (o) => "spent_by" in o || "spent_by_other" in o;
+  if (String(method).toUpperCase() === "POST" && p === "/api/costs" && !named(body)) return { ...body, spent_by_other: E2E_SPENDER };
+  if (String(method).toUpperCase() === "PATCH" && /^\/api\/approvals\/[^/]+$/.test(p) && body.action === "edit"
+      && body.entry && typeof body.entry === "object" && !named(body.entry)) {
+    return { ...body, entry: { ...body.entry, spent_by_other: E2E_SPENDER } };
+  }
+  return body;
 }
 async function attachBillIfMissing(cookie, method, path, body, base) {
   if (!body || typeof body !== "object" || Array.isArray(body) || !cookie) return body;
