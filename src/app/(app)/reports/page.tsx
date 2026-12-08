@@ -377,6 +377,7 @@ function ReportsInner() {
           blocker categories, so they sit ABOVE the target table rather than behind a tab — the
           thing he asked for first should not need a click to find. */}
       <KpiPanel />
+      <CertTrackPanel />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">Reports</h1>
@@ -1052,6 +1053,64 @@ function KpiPanel() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// erp06 (goal-00, 2026-12-08): Target vs actual certified - Manish's fortnightly line, per centre. Each cell is
+// "actual of planned" at that checkpoint, cumulative, with the gap underneath. Every number and its rule comes
+// from certificationTrack (lib/rules.ts); this only lays it out. Hidden entirely while no checkpoint is set.
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const ckLabel = (d: string) => { const [y, m, dd] = d.split("-"); return `${+dd} ${MON[+m - 1]} ${y}`; };
+function CertTrackPanel() {
+  const [d, setD] = useState<any>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { api("/api/reports/certification-track").then(setD).catch((e) => setErr(String(e?.message ?? e))); }, []);
+  if (err) return <ErrorBanner msg={err} />;
+  if (!d || !d.checkpoints?.length) return null;
+  const cell = (planned: number, actual: number, gap: number, k: string) => (
+    <td key={k} className="px-3 py-2 text-right whitespace-nowrap" data-cert-cell={k}>
+      <div><b>{actual}</b> <span className="text-gray-500">of {planned}</span></div>
+      <div className={gap < 0 ? "text-xs text-red-600" : "text-xs text-green-700"}>{gap < 0 ? `${-gap} behind` : gap > 0 ? `${gap} ahead` : "on plan"}</div>
+    </td>
+  );
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white" data-cert-track>
+      <div className="border-b border-gray-100 px-4 py-3">
+        <h2 className="font-semibold">Target vs actual certified</h2>
+        <p className="text-xs text-gray-500">{d.note} Checkpoint dates are set in Admin, Defaults.</p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="min-w-full text-sm">
+          <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+            <tr>
+              <th className="px-3 py-2 text-left">Centre</th>
+              {d.checkpoints.map((c: string) => <th key={c} className="px-3 py-2 text-right">{ckLabel(c)}</th>)}
+              <th className="px-3 py-2 text-right" title="Batches at this centre (not cancelled) with no certified target set yet">No target</th>
+              <th className="px-3 py-2 text-right" title="Batches with a certified target but no planned end date - their target cannot be placed on a date, so it is not in the columns">Target, no end date</th>
+              <th className="px-3 py-2 text-right" title="Pass results with no assessment date - they cannot be placed on a date, so they are not in the columns">Pass, no date</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.rows.map((r: any) => (
+              <tr key={r.location._id} className="border-t border-gray-100" data-cert-row={r.location.code}>
+                <td className="px-3 py-2">{r.location.name}</td>
+                {d.checkpoints.map((c: string, i: number) => cell(r.planned[i], r.actual[i], r.gap[i], `${r.location.code}-${c}`))}
+                <td className="px-3 py-2 text-right">{r.batches_without_target || "—"}</td>
+                <td className="px-3 py-2 text-right">{r.batches_without_end || "—"}</td>
+                <td className="px-3 py-2 text-right">{r.undated_passes || "—"}</td>
+              </tr>
+            ))}
+            <tr className="border-t-2 border-gray-300 font-medium" data-cert-row="total">
+              <td className="px-3 py-2">Total</td>
+              {d.checkpoints.map((c: string, i: number) => cell(d.total.planned[i], d.total.actual[i], d.total.gap[i], `total-${c}`))}
+              <td className="px-3 py-2 text-right">{d.total.batches_without_target || "—"}</td>
+              <td className="px-3 py-2 text-right">{d.total.batches_without_end || "—"}</td>
+              <td className="px-3 py-2 text-right">{d.total.undated_passes || "—"}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

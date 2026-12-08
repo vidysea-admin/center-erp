@@ -1665,6 +1665,19 @@ function DefaultsTab({ error, setError }: any) {
         </div>
       </Section>
 
+      {/* erp06 (goal-00, 2026-12-08): the dates the Target vs actual certified report reads - Manish's fortnightly
+          line. Typed by an Admin; the server refuses anything that is not a real date and stores them sorted. */}
+      <Section title="Report checkpoints (Target vs actual certified)" actions={<Btn small feedback resetKey={formKey} onClick={save}>Save</Btn>}>
+        <Field label="Checkpoint dates (YYYY-MM-DD, separated by commas)">
+          <textarea className={inputCls} rows={2} value={form.report_checkpoints ?? ""} placeholder="2026-12-15, 2026-12-30, 2027-01-14"
+            onChange={(e) => setForm({ ...form, report_checkpoints: e.target.value })} data-report-checkpoints />
+        </Field>
+        <p className="mt-1 text-xs text-gray-500">
+          Reports, Target vs actual certified shows, for each centre and each date here, the certified target of batches
+          planned to end by that date against the Pass results assessed by it. Leave empty to hide the table.
+        </p>
+      </Section>
+
       {/* -87 (QA-157, Umesh 15/08): every stored file passes one compression door; these are its
           numbers. Turn them after looking at ONE sample — faces and text must stay readable. */}
       <Section title="Media compression (-87)" actions={<Btn small feedback resetKey={formKey} onClick={save}>Save</Btn>}>
