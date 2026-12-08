@@ -6893,5 +6893,119 @@ ok(`-111: no API error in this run carries a Rule/DEC/QA code (${codeLeaks.lengt
   ok("mobiliser: an import naming another centre's mobiliser is refused before anything is written", impBad.status === 400 && !(await memOf()).some((m) => m.candidate?.name === `Mob Import Bad ${stamp}`), String(impBad.status));
 }
 
+// ---- erp06 (goal-00, 2026-12-08): target vs actual certified, per centre, at each report checkpoint ----
+// Manish's batch plan counts certified candidates against a cumulative line at fortnightly dates. A batch now
+// carries an optional target_certified; Admin > Defaults keeps the checkpoint dates (nothing from the real
+// sheet is loaded); the report sums, per centre and per checkpoint, the targets of batches planned to END by
+// that date against the Pass results ASSESSED by that date (both read as IST calendar days).
+{
+  const { MongoClient, ObjectId } = await import("mongodb");
+  const mc = new MongoClient(process.env.MONGODB_URL || "mongodb://127.0.0.1:27017");
+  await mc.connect();
+  const dbt = mc.db(process.env.MONGODB_DB || "center_erp_ci");
+  const idOf = (v) => String(v?._id ?? v ?? "");
+  const tA = (await req("POST", "/api/locations", { code: "TA" + stamp, name: "Track A " + stamp, approval_status: "Approved" }, 201)).data.item;
+  const tB = (await req("POST", "/api/locations", { code: "TB" + stamp, name: "Track B " + stamp, approval_status: "Approved" }, 201)).data.item;
+  const mk = async (l) => (await req("POST", "/api/batches", { location: l._id, program: prog._id, planned_start: "2031-01-05", target_size: 40 }, 201)).data.item;
+  const a1 = await mk(tA), a2 = await mk(tA), a3 = await mk(tA), b1 = await mk(tB);
+
+  // --- the field: optional, whole number, blank clears it ---
+  const t1 = await req("PATCH", `/api/batches/${a1._id}`, { target_certified: 25, planned_end: "2031-01-20" }, 200);
+  ok("erp06: a batch stores target_certified", t1.data.item?.target_certified === 25, JSON.stringify(t1.data.item?.target_certified));
+  await req("PATCH", `/api/batches/${a1._id}`, { target_certified: -1 }, 400);
+  await req("PATCH", `/api/batches/${a1._id}`, { target_certified: 2.5 }, 400);
+  await req("PATCH", `/api/batches/${a1._id}`, { target_certified: "lots" }, 400);
+  await req("PATCH", `/api/batches/${a2._id}`, { target_certified: 7 }, 200);
+  const cl = await req("PATCH", `/api/batches/${a2._id}`, { target_certified: "", planned_end: "2031-01-10" }, 200);
+  const a2Raw = await dbt.collection("batches").findOne({ _id: new ObjectId(idOf(a2)) });
+  ok("erp06: a blank target_certified UNSETS the field (no target, not a target of 0)", cl.status === 200 && a2Raw && !("target_certified" in a2Raw), JSON.stringify(a2Raw?.target_certified));
+  const a1Get = (await req("GET", `/api/batches/${a1._id}`)).data.item;
+  ok("erp06: the refused writes left the target at 25", a1Get?.target_certified === 25, JSON.stringify(a1Get?.target_certified));
+  const created = (await req("POST", "/api/batches", { location: tB._id, program: prog._id, planned_start: "2031-03-01", target_size: 40, target_certified: 12 }, 201)).data.item;
+  ok("erp06: the create door takes target_certified too", created?.target_certified === 12, JSON.stringify(created?.target_certified));
+  await req("PATCH", `/api/batches/${created._id}`, { target_certified: "" }, 200);
+  await req("PATCH", `/api/batches/${b1._id}`, { target_certified: 10, planned_end: "2031-02-10" }, 200);
+  // a target is an annotation: it can still be recorded on a finished batch (nothing else can)
+  const done = await mk(tB);
+  await dbt.collection("batches").updateOne({ _id: new ObjectId(idOf(done)) }, { $set: { status: "Completed" } });
+  const late = await req("PATCH", `/api/batches/${done._id}`, { target_certified: 0 }, 200);
+  ok("erp06: a Completed batch takes a target-only save", late.data.item?.target_certified === 0, JSON.stringify(late.data).slice(0, 200));
+  await req("PATCH", `/api/batches/${done._id}`, { target_certified: 5, target_size: 41 }, 409);
+  // a cancelled batch's target does not count
+  await req("PATCH", `/api/batches/${a3._id}`, { target_certified: 100, planned_end: "2031-01-01" }, 200);
+  await dbt.collection("batches").updateOne({ _id: new ObjectId(idOf(a3)) }, { $set: { status: "Cancelled" } });
+
+  // review: target-only also passes on a Cancelled batch, budget + target together too, and null clears it there
+  await req("PATCH", `/api/batches/${a3._id}`, { target_certified: 100 }, 200);
+  await req("PATCH", `/api/batches/${done._id}`, { target_certified: 3, budget: 1000 }, 200);
+  await req("PATCH", `/api/batches/${done._id}`, { target_certified: null }, 200);
+  const doneRaw = await dbt.collection("batches").findOne({ _id: new ObjectId(idOf(done)) });
+  ok("erp06: null clears the target on a closed batch too", doneRaw && !("target_certified" in doneRaw), JSON.stringify(doneRaw?.target_certified));
+  await req("PATCH", `/api/batches/${done._id}`, { target_certified: 0 }, 200); // back to a real 0 target, so B's counts below stay as asserted
+  // review: a target with no planned end is counted, never silently dropped
+  const a4 = await mk(tA);
+  await req("PATCH", `/api/batches/${a4._id}`, { target_certified: 30 }, 200);
+  await dbt.collection("batches").updateOne({ _id: new ObjectId(idOf(a4)) }, { $unset: { planned_end: "" } });
+  // --- the checkpoints: Admin > Defaults, validated, sorted, de-duplicated ---
+  const prevCk = (await req("GET", "/api/defaults")).data.item?.report_checkpoints ?? "";
+  await req("PUT", "/api/defaults", { report_checkpoints: "2031-01-15, 2031-02-30" }, 400);
+  const put = await req("PUT", "/api/defaults", { report_checkpoints: "2031-02-14, 2031-01-15\n2031-01-30, 2031-01-15" }, 200);
+  ok("erp06: checkpoints are stored sorted and de-duplicated", put.data.item?.report_checkpoints === "2031-01-15,2031-01-30,2031-02-14", JSON.stringify(put.data.item?.report_checkpoints));
+
+  // --- results: inserted as rows, dates chosen to sit on the IST day boundary ---
+  const ist = (d, hhmm = "00:00") => new Date(`${d}T${hhmm}:00+05:30`);
+  const row = (b, result, on) => ({ batch: new ObjectId(idOf(b)), candidate: new ObjectId(), batch_member: new ObjectId(), result, ...(on ? { assessed_on: on } : {}), createdAt: new Date(), updatedAt: new Date() });
+  await dbt.collection("candidateresults").insertMany([
+    row(a1, "Pass", ist("2031-01-15", "00:00")), row(a1, "Pass", ist("2031-01-15", "23:59")), row(a1, "Pass", ist("2031-01-10")),
+    row(a1, "Pass", ist("2031-01-31")),          // after the 2nd checkpoint, before the 3rd
+    row(a1, "Fail", ist("2031-01-14")),          // a Fail is never certified
+    row(a1, "Pending", ist("2031-01-14")),
+    row(b1, "Pass", ist("2031-02-14", "12:00")), row(b1, "Pass", ist("2031-02-14", "23:30")),
+    row(b1, "Pass", ist("2031-02-15", "00:00")), // the day after the last checkpoint
+    row(b1, "Pass", null),                       // a Pass with no assessment date
+    row(a3, "Pass", ist("2031-01-02")),          // a cancelled batch counts on neither side
+  ]);
+
+  const rep = await req("GET", "/api/reports/certification-track", undefined, 200);
+  const rA = (rep.data.rows ?? []).find((r) => idOf(r.location) === idOf(tA));
+  const rB = (rep.data.rows ?? []).find((r) => idOf(r.location) === idOf(tB));
+  const eq = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  ok("erp06: the report names the checkpoints in date order", eq(rep.data.checkpoints, ["2031-01-15", "2031-01-30", "2031-02-14"]), JSON.stringify(rep.data.checkpoints));
+  ok("erp06: centre A planned = targets of live batches ending by each date (25 from 20 Jan; the cancelled 100 never counts)", eq(rA?.planned, [0, 25, 25]), JSON.stringify(rA?.planned));
+  ok("erp06: centre A actual = Passes assessed by each IST day, cumulative (Fail/Pending and the cancelled batch never count)", eq(rA?.actual, [3, 3, 4]), JSON.stringify(rA?.actual));
+  ok("erp06: centre A gap = actual minus planned", eq(rA?.gap, [3, -22, -21]), JSON.stringify(rA?.gap));
+  ok("erp06: centre A says one live batch has no target yet (the cancelled one is not counted)", rA?.batches_without_target === 1, JSON.stringify(rA?.batches_without_target));
+  ok("erp06: centre A's batch with a target but no end date is counted apart, not added to planned", rA?.batches_without_end === 1, JSON.stringify(rA?.batches_without_end));
+  ok("erp06: centre B planned/actual/gap", eq(rB?.planned, [0, 0, 10]) && eq(rB?.actual, [0, 0, 2]) && eq(rB?.gap, [0, 0, -8]), JSON.stringify(rB));
+  ok("erp06: centre B counts its undated Pass separately rather than guessing a date", rB?.undated_passes === 1, JSON.stringify(rB?.undated_passes));
+  ok("erp06: centre B's batch with its target cleared counts as one without a target", rB?.batches_without_target === 1, JSON.stringify(rB?.batches_without_target));
+
+  // --- who may read and who may set the dates; no checkpoints means an empty, explained report ---
+  const opsCk = await loginAs("ops@vidysea.com", "CiOnly@123");
+  const saved = cookie; cookie = opsCk;
+  try {
+    const opsRep = await req("GET", "/api/reports/certification-track", undefined, 200);
+    ok("erp06: Operations can read the report", Array.isArray(opsRep.data.rows), JSON.stringify(opsRep.data).slice(0, 200));
+    await req("PUT", "/api/defaults", { report_checkpoints: "2031-01-01" }, 403);
+  } finally { cookie = saved; }
+  // review: Rule 38 - a Center Manager of centre A sees only centre A, and the total is A's own
+  const cmE = `track.cm.${stamp}@vidysea.com`;
+  await req("POST", "/api/users", { name: "Track CM " + stamp, email: cmE, password: "Test@12345", can_edit: true, role: "Center Manager", location_scope: [tA._id] }, 201);
+  const cmCk = await loginAs(cmE, "Test@12345");
+  const keep = cookie; cookie = cmCk;
+  try {
+    const cmRep = await req("GET", "/api/reports/certification-track", undefined, 200);
+    ok("erp06: a Center Manager sees only their own centre, and the total is that centre's",
+      (cmRep.data.rows ?? []).length === 1 && idOf(cmRep.data.rows[0].location) === idOf(tA) && eq(cmRep.data.total?.planned, rA?.planned) && eq(cmRep.data.total?.actual, rA?.actual),
+      JSON.stringify({ n: cmRep.data.rows?.length, t: cmRep.data.total }));
+  } finally { cookie = keep; }
+  await req("PUT", "/api/defaults", { report_checkpoints: "" }, 200);
+  const none = await req("GET", "/api/reports/certification-track", undefined, 200);
+  ok("erp06: with no checkpoints set the report has none and says why", eq(none.data.checkpoints, []) && /checkpoint/i.test(String(none.data.note ?? "")), JSON.stringify(none.data).slice(0, 200));
+  await req("PUT", "/api/defaults", { report_checkpoints: prevCk }, 200);
+  await dbt.collection("candidateresults").deleteMany({ batch: { $in: [a1, a3, b1].map((b) => new ObjectId(idOf(b))) } });
+  await mc.close();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

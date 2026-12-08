@@ -928,6 +928,10 @@ const BatchSchema = new Schema({
   // same-time overlap for one trainer is hard-blocked.
   slot_start: String, slot_end: String,
   target_size: { type: Number, required: true },
+  // erp06 (goal-00, 2026-12-08): how many of this batch are planned to come out CERTIFIED (Manish's plan: 40
+  // enrolled, 25 certified). Optional and absent by default - "no target yet" is not a target of 0, so the
+  // Target vs actual report counts such batches separately. Whole number >= 0, checked at the PATCH door.
+  target_certified: { type: Number, min: 0 },
   // QA-3034: the BATCH's budget - what this one batch is allowed to cost. Not the cost HEAD's
   // `budget` (a whole-project figure per category; ARCHITECTURE.md section 3, "two budgets"). Optional
   // with no default on purpose: an absent budget is "not set", which the Project Report shows as an
@@ -1971,6 +1975,9 @@ const DefaultsSchema = new Schema({
   digest_only_approval_mails: { type: Boolean, default: false },
   // -357: on/off for the 22:00 scheduled digest (Publish now is not affected). Default ON.
   digest_enabled: { type: Boolean, default: true },
+  // erp06: the dates the Target vs actual report reads (Manish's fortnightly line), as "YYYY-MM-DD,YYYY-MM-DD".
+  // A STRING for the same reason as digest_recipients: getDefaults() merges only number/string/boolean fields.
+  report_checkpoints: { type: String, default: "" },
   // Client-contract counting rules, confirmed by Manish 2026-08-12.
   // "Appeared" is NOT reduced by absentees — the client counts everyone who reached assessment
   // stage. Kept as a toggle because it is a contract term, not a scheme rule, and the next

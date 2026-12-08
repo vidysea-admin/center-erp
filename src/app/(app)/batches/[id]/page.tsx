@@ -1114,7 +1114,7 @@ function Overview({ data, role, onChanged, error, setError, onGo }: any) {
             <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
               {[["Trainer", b.trainer?.name ?? "—"], ["Room", b.room?.name ?? "—"],
                 ["Planned start", fmtDate(b.planned_start)], ["Planned end", fmtDate(b.planned_end)],
-                ["Session", b.session ?? "—"], ["Target size", String(b.target_size ?? "—")],
+                ["Session", b.session ?? "—"], ["Target size", String(b.target_size ?? "—")], ["Target certified", b.target_certified != null ? String(b.target_certified) : "not set"],
                 ["Time slot", b.slot_start ? `${b.slot_start}–${b.slot_end}` : "—"],
                 // QA-3034: the batch budget is a money figure - the line exists only for finance.view.
                 ...(canBatchOv("finance.view") ? [["Budget", b.budget != null ? `₹${Number(b.budget).toLocaleString("en-IN")}` : "—"]] : []),
@@ -1218,6 +1218,7 @@ function EditDetails({ b, closed = false, onChanged, error, setError }: any) {
     trainer: refOf(x.trainer), room: refOf(x.room), session: x.session,
     planned_start: toInputDate(x.planned_start), planned_end: toInputDate(x.planned_end), target_size: x.target_size,
     budget: x.budget == null ? "" : String(x.budget), // QA-3034: absent for anyone without finance.view, so "" and never sent
+    target_certified: x.target_certified == null ? "" : String(x.target_certified), // erp06: "" = no target yet
     slot_start: x.slot_start ?? "", slot_end: x.slot_end ?? "",
     relevant_skills: x.relevant_skills ?? [],
     // QA-749: `drive_folder_url` deliberately NOT carried on this form any more. PATCH is partial,
@@ -1259,6 +1260,11 @@ function EditDetails({ b, closed = false, onChanged, error, setError }: any) {
       // QA-3034: the budget travels only when a finance user actually changed it. The form holds it as text;
       // blank clears it. Everyone else never sends the key, so the finance gate on the door is never tripped.
       delete json.budget;
+      // erp06: the certified target travels only when it changed; blank clears it.
+      delete json.target_certified;
+      if (!closed && String(b.target_certified ?? "") !== String(form.target_certified ?? "").trim()) {
+        json.target_certified = String(form.target_certified ?? "").trim() === "" ? null : Number(form.target_certified);
+      }
       if (canFin("finance.view") && String(b.budget ?? "") !== String(form.budget ?? "").trim()) {
         json.budget = String(form.budget ?? "").trim() === "" ? null : Number(form.budget);
       }
@@ -1363,6 +1369,8 @@ function EditDetails({ b, closed = false, onChanged, error, setError }: any) {
           </select>
         </Field>
         <Field label="Target size"><input type="number" className={inputCls} value={form.target_size} onChange={(e) => setForm({ ...form, target_size: +e.target.value })} /></Field>
+        {/* erp06: planned certified count for the Target vs actual report; blank = no target yet. */}
+        <Field label="Target certified"><input type="number" min={0} step={1} className={inputCls} value={form.target_certified ?? ""} placeholder="not set" onChange={(e) => setForm({ ...form, target_certified: e.target.value })} data-target-certified /></Field>
         {/* QA-3034: this batch's budget - finance.view only; blank means not set. */}
         {canFin("finance.view") && !closed && (
           <Field label="Budget (₹)"><input type="number" min={0} className={inputCls} value={form.budget ?? ""} onChange={(e) => setForm({ ...form, budget: e.target.value })} /></Field>

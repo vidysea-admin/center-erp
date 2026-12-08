@@ -16,7 +16,7 @@ import type { TargetRecon } from "@/lib/sync"; // QA-1263: the shape is sync.ts'
 // module — the same shape normalizeCan has (ARCHITECTURE 3.0), and the reason is the same: the
 // definition must live in the import-free module because a CLIENT screen reads it too.
 export { isCertificateSettled, SETTLED_CERTIFICATE_STATUSES } from "@/lib/candidate-journey";
-import { getDefaults } from "@/lib/defaults";
+import { getDefaults, parseCheckpoints } from "@/lib/defaults";
 import { BASE_PATH } from "@/lib/base-path";
 import { nameKey, normalizeCan, unresolvedPortalRowsByName } from "@/lib/govt-attendance";
 import { HttpError, assertLocationInScope, isScoped, locationFilter } from "@/lib/authz";
@@ -8780,5 +8780,75 @@ export async function pnlRollup(scope: Record<string, unknown> = {}, filters: Pn
       scheme_missing: card(PNL_LABELS.scheme_missing, drill.scheme_missing, drill.scheme_missing.length),
     },
     register: rows,
+  };
+}
+
+// ---------- erp06 (goal-00, 2026-12-08): Target vs actual certified, per centre, at each checkpoint ----------
+// Manish's batch plan tracks certified candidates against a cumulative line at fortnightly dates. One reader
+// of a batch's target, used by the create and PATCH doors: blank/null clears it (no target yet), anything
+// else must be a whole number >= 0.
+export function targetCertifiedOf(raw: unknown): number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || (typeof raw === "string" && raw.trim() === "")) return null;
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) return raw;
+  throw new HttpError(400, "Target certified must be a whole number, zero or more. Leave it blank if this batch has no target yet.");
+}
+
+// For each centre in scope and each checkpoint date D (an IST calendar day):
+//   planned = the target_certified of that centre's batches whose planned_end falls on or before D;
+//   actual  = Pass results on that centre's batches whose assessed_on falls on or before D;
+//   gap     = actual - planned (negative = behind plan).
+// Cancelled batches count on neither side. A Pass with no assessed_on cannot be placed on the line, so it is
+// counted in undated_passes rather than guessed; a batch with a target but no planned_end in batches_without_end. Results recorded outside the ERP (for example the sheet's
+// 265 already certified) are not in it at all - the note says so.
+export async function certificationTrack(scope: Record<string, unknown> = {}) {
+  const checkpoints = parseCheckpoints((await getDefaults()).report_checkpoints).dates;
+  const DAY = 24 * 60 * 60 * 1000;
+  const ends = checkpoints.map((d) => Date.parse(`${d}T00:00:00+05:30`) + DAY); // first instant AFTER day D, IST
+  const batches = await Batch.find({ ...scope, status: { $ne: "Cancelled" } })
+    .select("location target_certified planned_end").lean<any[]>();
+  const byLoc = new Map<string, { planned: number[]; actual: number[]; undated_passes: number; batches: number; batches_without_target: number; batches_without_end: number }>();
+  const locOfBatch = new Map<string, string>();
+  for (const b of batches) {
+    const l = String(b.location);
+    locOfBatch.set(String(b._id), l);
+    if (!byLoc.has(l)) byLoc.set(l, { planned: ends.map(() => 0), actual: ends.map(() => 0), undated_passes: 0, batches: 0, batches_without_target: 0, batches_without_end: 0 });
+    const row = byLoc.get(l)!;
+    row.batches++;
+    if (typeof b.target_certified !== "number") { row.batches_without_target++; continue; }
+    const pe = b.planned_end ? new Date(b.planned_end).getTime() : NaN;
+    // Review (erp06): a target with no planned end cannot be placed on the line - counted, never silently dropped.
+    if (!Number.isFinite(pe)) { row.batches_without_end++; continue; }
+    ends.forEach((e, i) => { if (Number.isFinite(pe) && pe < e) row.planned[i] += b.target_certified; });
+  }
+  const passes = batches.length
+    ? await CandidateResult.find({ batch: { $in: batches.map((b) => b._id) }, result: "Pass" }).select("batch assessed_on").lean<any[]>()
+    : [];
+  for (const p of passes) {
+    const row = byLoc.get(locOfBatch.get(String(p.batch)) ?? "");
+    if (!row) continue;
+    const at = p.assessed_on ? new Date(p.assessed_on).getTime() : NaN;
+    if (!Number.isFinite(at)) { row.undated_passes++; continue; }
+    ends.forEach((e, i) => { if (at < e) row.actual[i]++; });
+  }
+  const locs = await Location.find({ _id: { $in: [...byLoc.keys()] } }).select("code name").lean<any[]>();
+  const rows = locs
+    .map((l) => {
+      const r = byLoc.get(String(l._id))!;
+      return { location: { _id: String(l._id), code: l.code, name: l.name }, ...r, gap: r.actual.map((a, i) => a - r.planned[i]) };
+    })
+    .sort((a, b) => String(a.location.name).localeCompare(String(b.location.name)));
+  const sum = (k: "planned" | "actual") => ends.map((_, i) => rows.reduce((s, r) => s + r[k][i], 0));
+  const tp = sum("planned"), ta = sum("actual");
+  return {
+    checkpoints,
+    rows,
+    total: { planned: tp, actual: ta, gap: ta.map((a, i) => a - tp[i]),
+      undated_passes: rows.reduce((s, r) => s + r.undated_passes, 0),
+      batches_without_target: rows.reduce((s, r) => s + r.batches_without_target, 0),
+      batches_without_end: rows.reduce((s, r) => s + r.batches_without_end, 0) },
+    note: checkpoints.length
+      ? "Planned: the certified targets of batches planned to end on or before each date. Actual: Pass results assessed on or before it, as recorded in the ERP; certifications recorded only outside the ERP are not counted. Cancelled batches are left out."
+      : "No checkpoint dates are set. An Admin adds them under Admin, Defaults, Report checkpoints.",
   };
 }

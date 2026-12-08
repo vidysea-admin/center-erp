@@ -3,7 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireEdit, requireRole, readJson, HttpError } from "@/lib/authz";
 import { hasPermission, requirePerm } from "@/lib/permissions";
 import { Defaults } from "@/models";
-import { getDefaults } from "@/lib/defaults";
+import { getDefaults, parseCheckpoints } from "@/lib/defaults";
 import { audit } from "@/lib/audit";
 import { FEE_CAPTURE_UI_EXISTS } from "@/lib/fee-capture";
 import { parseEntries, resolveRecipients, isDeliverable, validateRecipientList, newTypedAddresses, PROBLEM_USER_GONE } from "@/lib/daily-digest";
@@ -47,6 +47,13 @@ export const PUT = apiHandler(async (req: NextRequest) => {
   }
   if (body.digest_enabled !== undefined && typeof body.digest_enabled !== "boolean") {
     throw new HttpError(400, "digest_enabled must be a boolean.");
+  }
+  // erp06: the Target vs actual checkpoints - real calendar dates only, stored sorted and de-duplicated.
+  if (body.report_checkpoints !== undefined) {
+    if (typeof body.report_checkpoints !== "string") throw new HttpError(400, "report_checkpoints must be text: dates as YYYY-MM-DD, separated by commas.");
+    const ck = parseCheckpoints(body.report_checkpoints);
+    if (ck.bad) throw new HttpError(400, `"${ck.bad.slice(0, 40)}" is not a date. Write each checkpoint as YYYY-MM-DD, for example 2026-12-15, separated by commas.`);
+    body.report_checkpoints = ck.dates.join(",");
   }
   if (body.digest_recipients !== undefined && typeof body.digest_recipients !== "string") {
     throw new HttpError(400, "digest_recipients must be text: email addresses separated by commas.");
@@ -135,6 +142,8 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     "digest_recipients", "digest_only_approval_mails",
     // -357: on/off for the 22:00 scheduled digest
     "digest_enabled",
+    // erp06: Target vs actual checkpoints (validated and normalised above)
+    "report_checkpoints",
   ]) {
     if (body[f] !== undefined) set[f] = body[f];
   }

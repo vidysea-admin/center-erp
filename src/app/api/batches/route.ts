@@ -4,7 +4,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireEdit, requireRole, locationFilter, assertLocationInScope, HttpError, readJson } from "@/lib/authz";
 import { requirePerm } from "@/lib/permissions";
 import { AuditLog, Batch, BatchMember, CandidateResult, Candidate, Closure, DailyLog, GovtAttendanceRow, Invoice, Location, Notification, Program, Trainer } from "@/models";
-import { assertLocationOperational, assertRoomInScope, assertTrainerInScope, earliestPossibleStart, earliestStartNote, assertRoomFreeForBatch, assertSlotWithinGuidelines, assertTrainerAvailableForBatch, batchHealth, computePlannedEnd, createBatchWithCode, deriveTrainerStatus, govtBatchIdConflict, settlementStage, trainerBookingWarnings, trainerForLogin } from "@/lib/rules";
+import { assertLocationOperational, assertRoomInScope, assertTrainerInScope, earliestPossibleStart, earliestStartNote, assertRoomFreeForBatch, assertSlotWithinGuidelines, assertTrainerAvailableForBatch, batchHealth, computePlannedEnd, createBatchWithCode, deriveTrainerStatus, govtBatchIdConflict, settlementStage, targetCertifiedOf, trainerBookingWarnings, trainerForLogin } from "@/lib/rules";
 import { canonicalGovtBatchId } from "@/lib/validate";
 import { batchStatusLabel } from "@/lib/candidate-journey";
 import { getDefaults } from "@/lib/defaults";
@@ -199,6 +199,8 @@ export const POST = apiHandler(async (req: NextRequest) => {
     session,
     slot_start: slot.slot_start || undefined, slot_end: slot.slot_end || undefined,
     target_size: body.target_size ?? program.default_batch_size,
+    // erp06: optional; blank means "no target yet", same reader as the PATCH door.
+    target_certified: targetCertifiedOf(body.target_certified) ?? undefined,
     // QA-1287 (client call 2026-08-25): "aap batch create karte waqt ek batch ID daalne ka option
     // daal dijiye." The field has been on the schema and in the PATCH allow-list all along; only
     // this door never took it, which is ARCHITECTURE section 3.9's "divergent by omission" entry

@@ -3,7 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireEdit, HttpError, readJson, assertLocationInScope, isScoped } from "@/lib/authz";
 import { requirePerm, requireFinance, hasPermission, FINANCE_VIEW } from "@/lib/permissions";
 import { ApprovalRequest, AuditLog, Batch, BatchMember, CandidateResult, Closure, CostEntry, DailyLog, GovtAttendanceRow, Invoice, Program, Trainer } from "@/models";
-import { assertBatchInScope, assertLocationOperational, assertRoomInScope, assertTrainerInScope, mergePlan, earliestPossibleStart, earliestStartNote, assertRoomFreeForBatch, assertSlotWithinGuidelines, assertTrainerAvailableForBatch, batchHealth, computePlannedEnd, deriveTrainerStatus, batchReadiness, govtBatchIdConflict, planBatchBackward, settlementStage, trainerBookingWarnings } from "@/lib/rules";
+import { assertBatchInScope, assertLocationOperational, assertRoomInScope, assertTrainerInScope, mergePlan, earliestPossibleStart, earliestStartNote, assertRoomFreeForBatch, assertSlotWithinGuidelines, assertTrainerAvailableForBatch, batchHealth, computePlannedEnd, deriveTrainerStatus, batchReadiness, govtBatchIdConflict, planBatchBackward, settlementStage, targetCertifiedOf, trainerBookingWarnings } from "@/lib/rules";
 import { canonicalGovtBatchId } from "@/lib/validate";
 import { batchStatusLabel } from "@/lib/candidate-journey";
 import { getDefaults } from "@/lib/defaults";
@@ -15,7 +15,7 @@ import { Types } from "mongoose";
 // in PATCH, and the closed-batch test right above it. A second hand-written copy of these names is
 // how "what can be patched" ends up meaning two different things inside one function.
 const PATCHABLE = ["trainer", "room", "session", "target_size", "planned_start", "planned_end", "slot_start", "slot_end",
-  "govt_batch_id", "drive_folder_url", "relevant_skills"];
+  "govt_batch_id", "drive_folder_url", "relevant_skills", "target_certified"];
 
 export const GET = apiHandler(async (_req: NextRequest, ctx: { params: Promise<{ id: string }> }) => {
   await dbConnect();
@@ -286,6 +286,8 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
   const batch = await Batch.findById(id).select("+budget"); // QA-3034: `before` must carry the budget so the audit diff has an old value
   if (!batch) throw new HttpError(404, "Batch not found");
   const body = await readJson(req);
+  // erp06: read (and refuse) the certified target before anything is written; blank clears it.
+  const targetPatch = targetCertifiedOf(body.target_certified);
   // QA-3034: the batch BUDGET is a finance figure - writing it needs finance.view, on top of
   // batches.manage, and the answer is a 403 BEFORE anything else is read or written (no audit row, no
   // partial save of the other fields in the same body). Blank/null clears it; 0 is a real budget;
@@ -333,7 +335,9 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
   // QA-3034: a budget on its own is a finance annotation, not a change to the batch, so it is still
   // recordable on a closed batch (the figure is usually reviewed after delivery). Budget plus any other
   // field keeps the freeze.
-  const budgetOnly = wantsBudget && asked.length === 0;
+  // erp06: the certified target is the same kind of annotation - a finished batch's target still counts on
+  // the Target vs actual report, so it may be recorded after the fact. Only it (and/or a budget) qualifies.
+  const budgetOnly = (wantsBudget || asked.length > 0) && asked.every((f) => f === "target_certified");
   if (closed && !budgetOnly && !(idOnly && user.role === "Admin")) {
     throw new HttpError(409, idOnly
       ? "Batch is closed - only an Admin can still record its SIDH batch ID."
@@ -355,6 +359,7 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
   // an empty string is a value: it reads back as "there is an id here" and a duplicate check would
   // then match every blank batch against every other.
   if (patch.govt_batch_id !== undefined) patch.govt_batch_id = canonicalGovtBatchId(patch.govt_batch_id);
+  if (targetPatch !== undefined) patch.target_certified = targetPatch; // erp06: the normalised value, never the raw body
   // QA-133: operator-picked list, recorded, never a filter — but never a free-form blob either.
   if (patch.relevant_skills !== undefined) {
     if (!Array.isArray(patch.relevant_skills)) throw new HttpError(400, "relevant_skills must be a list of skill names.");
@@ -432,6 +437,7 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
   const oldTrainer = batch.trainer ? String(batch.trainer) : null;
   Object.assign(batch, patch);
   if (patch.budget === null) batch.set("budget", undefined); // QA-3034: clearing UNSETS the field - null is not "no budget", absent is
+  if (patch.target_certified === null) batch.set("target_certified", undefined); // erp06: same - absent is "no target yet"
   await batch.save();
   await auditDiff("Batch", batch._id, before, patch, user.id);
   if (oldTrainer && oldTrainer !== String(batch.trainer ?? "")) await deriveTrainerStatus(oldTrainer);

@@ -74,7 +74,23 @@ export type AppDefaults = {
   // -357 (Manish 2026-12-03): on/off for the 22:00 scheduled digest. OFF stops only the scheduled tick; the list and
   // Publish now are untouched. Default ON, so a document without the field behaves as before.
   digest_enabled: boolean;
+  // erp06: checkpoint dates for the Target vs actual certified report, "YYYY-MM-DD" comma-separated, sorted.
+  report_checkpoints: string;
 };
+
+// erp06: the one reader of a checkpoint list, used by the Defaults door (to refuse and normalise) and by the
+// report (to read). Accepts commas, semicolons, spaces and newlines between dates; returns them sorted and
+// de-duplicated, or the first token that is not a real calendar date.
+export function parseCheckpoints(raw: string): { dates: string[]; bad?: string } {
+  const out = new Set<string>();
+  for (const tok of String(raw ?? "").split(/[\s,;]+/).filter(Boolean)) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(tok);
+    const d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+    if (!m || !d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return { dates: [], bad: tok };
+    out.add(tok);
+  }
+  return { dates: [...out].sort() };
+}
 
 // Fallbacks for every tunable. A Defaults document written before a field existed simply
 // lacks it, so merging here means adding a new default never needs a data migration.
@@ -126,6 +142,7 @@ export const DEFAULT_VALUES: AppDefaults = {
   digest_recipients: "",
   digest_only_approval_mails: false,
   digest_enabled: true,
+  report_checkpoints: "",
 };
 
 export async function getDefaults(): Promise<AppDefaults> {

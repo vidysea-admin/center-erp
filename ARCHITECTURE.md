@@ -633,6 +633,23 @@ holds one of three states: `mobiliser` (an id), `no_mobiliser:true` ("No mobilis
 Not the same concept: `Candidate.source` (free text, older, filled from a sheet's "mobiliser" column) and
 `BatchMember.source` (how the seat was created). Both are kept as they are; neither feeds the list above.
 
+### 3.0k "Are we on Manish's certified line?" - Target vs actual certified, per centre (erp06, goal-00 8 Dec)
+
+`Batch.target_certified` is optional; absent means "no target yet", which is not a target of 0. The checkpoint
+dates live in `Defaults.report_checkpoints` (a "YYYY-MM-DD,..." string an Admin types). No sheet rows are
+loaded from code. Certified means a `CandidateResult` with `result: "Pass"`, as in the rollup.
+
+| Concern | The one place |
+|---|---|
+| Read or refuse a batch's target (create and PATCH doors) | `targetCertifiedOf` (lib/rules.ts) |
+| Read or refuse the checkpoint list | `parseCheckpoints` (lib/defaults.ts) |
+| Planned vs actual per centre per IST day, undated Passes, batches with no target | `certificationTrack` (lib/rules.ts), via `/api/reports/certification-track` |
+| The table | `CertTrackPanel` (reports/page.tsx) |
+
+Planned at date D is the sum of the targets of non-cancelled batches whose `planned_end` is on or before D. Actual
+is the Passes with `assessed_on` on or before D. A target-only save is allowed on a closed batch, the same
+carve-out the budget has.
+
 ### 3.0i "Is this a valid new cost entry?" — one check, two doors (-352, Umesh 12 Nov: Edit beside Withdraw)
 
 A new cost entry reaches the server through two doors, and they must accept exactly the same entries:
