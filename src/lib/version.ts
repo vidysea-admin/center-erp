@@ -252,7 +252,8 @@ const RELEASE_NOTE_ARCHIVE_283 =
 // -359 note: the cost "Approved by" column is renamed "Approval", and a cost nobody approved says "No approval taken" (Umesh, 7 Dec). No number is quoted.
 // -360 note: a cost payment status "Payment Pending" is shown as "Not paid" on screens, the filter and the Excel export; the stored value is unchanged (Umesh, 7 Dec). No number is quoted.
 // -361 note: cost columns "Source / Entered by" / "Entered by" become "Requested by" before the approval, and "Requested" becomes "Requested amount" (Umesh, 7 Dec). No number is quoted.
-export const RELEASE = "2026.08.14-361";
+// -362 note: a bill (photo or PDF) is now required on every new cost entry, for every role, up to 3; the batch trainer-fee suggestion fills the form instead of adding the cost (Shubhi ma'am, 7 Dec; Umesh, 8 Dec). No number is quoted.
+export const RELEASE = "2026.08.14-362";
 const RELEASE_NOTE_ARCHIVE_318 =
   "-318 changes what you can see about someone who was dropped from a batch, and what the screen "  +
   "says when several things are done at once and some of them fail. "  +
@@ -324,6 +325,13 @@ const RELEASE_NOTE_ARCHIVE_321 =
 // planning tracker keeps batches waiting for results). Each was shown by the unit's own checks; the pass was recorded by the
 // checker. No number is quoted.
 export const RELEASE_NOTE_CURRENT =
+  "-362: every new cost entry now needs its bill - a photo or PDF of the receipt - before it can be added. This applies to everyone, Admin and Finance included. " +
+  "One entry can carry up to 3 bills (it was 5). The bill box is on both cost forms, the Costs page and a batch's Costs tab, and Add stays greyed out until a bill is attached. " +
+  "On a batch's Costs tab, Add as cost entry on the trainer fee suggestion now fills in the form (Trainer Fee, the amount and the reason) instead of adding the cost straight away: attach the bill, then press Add Cost. " +
+  "Entries already waiting for approval without a bill can still be approved; editing one needs a bill. Entries already approved are not changed.";
+
+// -362: the -361 note moved here unchanged when -362 became current.
+const RELEASE_NOTE_ARCHIVE_361 =
   "-361: on Costs, on the Finance cost register and in the cost Excel export, the column Source / Entered by (on Finance, Entered by) is now called Requested by and sits just before Approval, so who asked for a cost and who approved it are read side by side. " +
   "The column Requested is now called Requested amount. Only the names and the order change; the entries, the filters and the totals are as before.";
 
@@ -2473,6 +2481,7 @@ const RELEASE_NOTE_ARCHIVE =
   // -359: ARCHIVE_358 wired in here in the SAME bump that declared it, same discipline.
   // -360: ARCHIVE_359 wired in here in the SAME bump that declared it, same discipline.
   // -361: ARCHIVE_360 wired in here in the SAME bump that declared it, same discipline.
+  RELEASE_NOTE_ARCHIVE_361 + " " +
   RELEASE_NOTE_ARCHIVE_360 + " " +
   RELEASE_NOTE_ARCHIVE_359 + " " +
   RELEASE_NOTE_ARCHIVE_358 + " " +
