@@ -254,7 +254,7 @@ const RELEASE_NOTE_ARCHIVE_283 =
 // -361 note: cost columns "Source / Entered by" / "Entered by" become "Requested by" before the approval, and "Requested" becomes "Requested amount" (Umesh, 7 Dec). No number is quoted.
 // -362 note: a bill (photo or PDF) is now required on every new cost entry, for every role, up to 3; the batch trainer-fee suggestion fills the form instead of adding the cost (Shubhi ma'am, 7 Dec; Umesh, 8 Dec). No number is quoted.
 // -363 note: a cost now records who SPENT the money apart from who entered it (#10), and Reports gains an Expenses section, head-wise and batch-wise, for Finance readers (#12) (7 Dec meeting; Umesh, 8 Dec). No number is quoted.
-export const RELEASE = "2026.08.14-363";
+export const RELEASE = "2026.08.14-364";
 const RELEASE_NOTE_ARCHIVE_318 =
   "-318 changes what you can see about someone who was dropped from a batch, and what the screen "  +
   "says when several things are done at once and some of them fail. "  +
@@ -326,6 +326,13 @@ const RELEASE_NOTE_ARCHIVE_321 =
 // planning tracker keeps batches waiting for results). Each was shown by the unit's own checks; the pass was recorded by the
 // checker. No number is quoted.
 export const RELEASE_NOTE_CURRENT =
+  "-364: the ERP now records which mobiliser brought each candidate into a batch. Admin, Master Lists has a new Mobilisers list: name, phone, the centres they work for, and a rate per candidate. A mobiliser saved without a rate gets a placeholder of Rs 100, shown as not confirmed, until the real rate is typed in. Only people who can see Finance can set or change a rate. " +
+  "Every staff way of putting candidates into a batch (Add from pool on the batch, Assign to a batch on the Candidates page, and the bulk upload into a batch) has an optional Mobiliser dropdown with that centre's mobilisers, plus No mobiliser for walk-ins. Left empty, the candidate shows Not set and can be fixed later. " +
+  "A batch's Candidates tab shows a Mobiliser column; the Enrollment tab can change one candidate's mobiliser, or tick several and use Set mobiliser. A candidate who has left the batch cannot be changed. " +
+  "A batch's Costs tab suggests a Mobilisation cost per mobiliser (candidates x rate); Add as cost entry fills in the form. It stays greyed out while the rate is still the placeholder.";
+
+// -364: the -363 note moved here unchanged when -364 became current.
+const RELEASE_NOTE_ARCHIVE_363 =
   "-363: every new cost entry now says who spent the money (Spent by), separately from who entered it. Pick the person from the ERP user list, or choose Other and type the name; it is required on new entries, and older entries show a dash. " +
   "Costs, a batch's Costs tab, the Finance register and the Excel export show a Spent by column, and Costs and Finance can be filtered by it. " +
   "Reports now has an Expenses section for people who can see Finance: spend by cost head and by batch, with date, centre, batch, head and Spent by filters, the same figures as the Finance register, and a link that opens the register with the same filters.";
@@ -2489,6 +2496,8 @@ const RELEASE_NOTE_ARCHIVE =
   // -360: ARCHIVE_359 wired in here in the SAME bump that declared it, same discipline.
   // -361: ARCHIVE_360 wired in here in the SAME bump that declared it, same discipline.
   // -363: ARCHIVE_362 wired in here in the SAME bump that declared it, same discipline.
+  // -364: ARCHIVE_363 wired in here in the SAME bump that declared it, same discipline.
+  RELEASE_NOTE_ARCHIVE_363 + " " +
   RELEASE_NOTE_ARCHIVE_362 + " " +
   RELEASE_NOTE_ARCHIVE_361 + " " +
   RELEASE_NOTE_ARCHIVE_360 + " " +
