@@ -1570,13 +1570,21 @@ function DefaultsTab({ error, setError }: any) {
   // the buttons back to active (resetKey).
   // -358: the section Saves never send digest_enabled - the switch saves itself, so the form's copy can only be stale
   // and would silently undo another admin's change.
-  async function save() {
+  // erp06-nits: the report checkpoints travel ONLY from their own section's Save. Every other Save leaves them out
+  // (so a half-typed date there cannot fail an unrelated save with its 400) and keeps the unsaved text in the box.
+  async function save(own?: unknown) {
+    const withCheckpoints = own === true; // `onClick={save}` passes the click event - only the explicit `true` counts
     setError(""); setDigestMsg(null); setSectionSaving(true);
     try {
-      const { digest_enabled: _switchSavesItself, ...body } = form;
+      const { digest_enabled: _switchSavesItself, report_checkpoints: typedCheckpoints, ...rest } = form;
+      const body = withCheckpoints ? { ...rest, report_checkpoints: typedCheckpoints } : rest;
       await api("/api/defaults", { method: "PUT", json: body });
       const d = await api("/api/defaults");
-      if (d?.item) { setForm(d.item); setSavedDigestOnly(d.item.digest_only_approval_mails === true); }
+      if (d?.item) {
+        // the box's CURRENT text, not the click-time copy - typing during the round trip is kept too
+        setForm((f: any) => (withCheckpoints ? d.item : { ...d.item, report_checkpoints: f?.report_checkpoints ?? typedCheckpoints }));
+        setSavedDigestOnly(d.item.digest_only_approval_mails === true);
+      }
       setSavedKey(String(Date.now()));
     } catch (e: any) { setError(e.message); throw e; }
     finally { setSectionSaving(false); }
@@ -1667,7 +1675,7 @@ function DefaultsTab({ error, setError }: any) {
 
       {/* erp06 (goal-00, 2026-12-08): the dates the Target vs actual certified report reads - Manish's fortnightly
           line. Typed by an Admin; the server refuses anything that is not a real date and stores them sorted. */}
-      <Section title="Report checkpoints (Target vs actual certified)" actions={<Btn small feedback resetKey={formKey} onClick={save}>Save</Btn>}>
+      <Section title="Report checkpoints (Target vs actual certified)" actions={<Btn small feedback resetKey={formKey} onClick={() => save(true)}>Save</Btn>}>
         <Field label="Checkpoint dates (YYYY-MM-DD, separated by commas)">
           <textarea className={inputCls} rows={2} value={form.report_checkpoints ?? ""} placeholder="2026-12-15, 2026-12-30, 2027-01-14"
             onChange={(e) => setForm({ ...form, report_checkpoints: e.target.value })} data-report-checkpoints />

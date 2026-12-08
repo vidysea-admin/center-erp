@@ -1098,7 +1098,7 @@ function Overview({ data, role, onChanged, error, setError, onGo }: any) {
               !b.slot_start && "the time slot",
             ].filter(Boolean).join(" · ")} — {closedBatch
               ? (isAdmin
-                ? "the batch is closed, so the SIDH batch ID is the one field still editable below; the rest is now history."
+                ? "the batch is closed, so the SIDH batch ID (and the certified target) are the fields still editable below; the rest is now history."
                 : "the batch is closed. Its SIDH batch ID can still be recorded, but only by an Admin.")
               : "fill them below so the record stands on its own."}
           </div>
@@ -1262,7 +1262,8 @@ function EditDetails({ b, closed = false, onChanged, error, setError }: any) {
       delete json.budget;
       // erp06: the certified target travels only when it changed; blank clears it.
       delete json.target_certified;
-      if (!closed && String(b.target_certified ?? "") !== String(form.target_certified ?? "").trim()) {
+      // erp06-nits: also on a closed batch - the target is an annotation the door accepts beside the SIDH id.
+      if (String(b.target_certified ?? "") !== String(form.target_certified ?? "").trim()) {
         json.target_certified = String(form.target_certified ?? "").trim() === "" ? null : Number(form.target_certified);
       }
       if (canFin("finance.view") && String(b.budget ?? "") !== String(form.budget ?? "").trim()) {
@@ -1307,6 +1308,10 @@ function EditDetails({ b, closed = false, onChanged, error, setError }: any) {
   // so an identical 5-hour slot is accepted here without a word and then refused by the API.
   const slotErrs = slotGuidelineErrors({ slot_start: form.slot_start, slot_end: form.slot_end }, defaults ?? {});
 
+  const targetField = (
+    <Field label="Target certified"><input type="number" min={0} step={1} className={inputCls} value={form.target_certified ?? ""} placeholder="not set" onChange={(e) => setForm({ ...form, target_certified: e.target.value })} data-target-certified /></Field>
+  );
+
   return (
     <div className="space-y-3">
       {planning && (
@@ -1332,8 +1337,8 @@ function EditDetails({ b, closed = false, onChanged, error, setError }: any) {
       {closed && (
         <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
           This batch is closed, so its plan is history and cannot be edited. The <b>Government batch
-          ID (SIDH)</b> below is the one field still open — the portal usually issues it after the
-          batch finishes, which is why it is the exception.
+          ID (SIDH)</b> and the <b>Target certified</b> below are the two fields still open: the portal usually issues the
+          ID after the batch finishes, and the target still counts on the Target vs actual certified report.
         </p>
       )}
       <fieldset disabled={closed} className="space-y-3">
@@ -1369,8 +1374,9 @@ function EditDetails({ b, closed = false, onChanged, error, setError }: any) {
           </select>
         </Field>
         <Field label="Target size"><input type="number" className={inputCls} value={form.target_size} onChange={(e) => setForm({ ...form, target_size: +e.target.value })} /></Field>
-        {/* erp06: planned certified count for the Target vs actual report; blank = no target yet. */}
-        <Field label="Target certified"><input type="number" min={0} step={1} className={inputCls} value={form.target_certified ?? ""} placeholder="not set" onChange={(e) => setForm({ ...form, target_certified: e.target.value })} data-target-certified /></Field>
+        {/* erp06: planned certified count for the Target vs actual report; blank = no target yet. On a closed
+            batch it moves below the frozen fieldset, beside the SIDH id (erp06-nits). */}
+        {!closed && targetField}
         {/* QA-3034: this batch's budget - finance.view only; blank means not set. */}
         {canFin("finance.view") && !closed && (
           <Field label="Budget (₹)"><input type="number" min={0} className={inputCls} value={form.budget ?? ""} onChange={(e) => setForm({ ...form, budget: e.target.value })} /></Field>
@@ -1394,6 +1400,7 @@ function EditDetails({ b, closed = false, onChanged, error, setError }: any) {
           <input className={inputCls} value={form.govt_batch_id} placeholder="as shown on the portal"
             onChange={(e) => setForm({ ...form, govt_batch_id: e.target.value })} />
         </Field>
+        {closed && targetField}
       </div>
       <div className="text-xs text-gray-500">Actual: {fmtDate(b.actual_start)} → {fmtDate(b.actual_end)}</div>
       {/* QA-138: the same errors the API would refuse with, shown while typing.

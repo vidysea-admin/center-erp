@@ -421,5 +421,49 @@ await arm("RoundDrawer", async () => {
     roundFail.roundErr && roundFail.drawerOpen === 1 && roundFail.alert.toLowerCase().includes(FAIL_MSG), JSON.stringify(roundFail));
 });
 
+// =================================================================================================
+// erp06-nits (goal-00, 2026-12-08): (1) the certified target is settable from the UI on a closed batch;
+// (2) Admin > Defaults sends the report checkpoints only from their own section's Save
+// =================================================================================================
+const batchC = (await req(admin, "POST", "/api/batches", { location: loc._id, program: prog._id, planned_start: daysFromToday(5), target_size: 4 }, 201)).data.item;
+await req(admin, "POST", `/api/batches/${batchC._id}/transition`, { target: "Cancelled", reason: "erp06-nits closed fixture" }, 200);
+await arm("erp06 closed target", async () => {
+  await page.goto(`${BASE}/batches/${batchC._id}`, { waitUntil: "domcontentloaded" });
+  const tgt = page.locator("[data-target-certified]");
+  await tgt.waitFor({ timeout: 30000 });
+  ok("erp06-nits (1): on a closed batch the Target certified box is editable", await tgt.isEnabled(), "disabled");
+  await tgt.fill("6");
+  const sv = page.getByRole("button", { name: "Save details", exact: true });
+  await sv.click();
+  const good = await waitState(sv, "success", 10000);
+  const after = (await req(admin, "GET", `/api/batches/${batchC._id}`)).data;
+  const got = (after?.item ?? after)?.target_certified;
+  ok("erp06-nits (1): saving it on a closed batch stores the target", good && got === 6, JSON.stringify({ good, got, alert: await alertText() }));
+});
+const ckBefore = defaultsBefore?.report_checkpoints ?? "";
+await arm("erp06 checkpoints own save", async () => {
+  await page.goto(`${BASE}/admin?tab=Defaults`, { waitUntil: "domcontentloaded" });
+  const ck = page.locator("[data-report-checkpoints]");
+  await ck.waitFor({ timeout: 30000 });
+  await ck.fill("2031-02-30");
+  const planSave = card("Planning defaults (§8)").getByRole("button", { name: "Save", exact: true });
+  await planSave.click();
+  const planOk = await waitState(planSave, "success", 10000);
+  const stored1 = (await req(admin, "GET", "/api/defaults")).data.item?.report_checkpoints ?? "";
+  ok("erp06-nits (2): an unsaved bad checkpoint does not break another section's Save, and is not sent by it",
+    planOk && stored1 === ckBefore, JSON.stringify({ planOk, stored1, alert: await alertText() }));
+  ok("erp06-nits (2): the unsaved checkpoint text is still in the box after the other Save", (await ck.inputValue()) === "2031-02-30", await ck.inputValue());
+  const ckSave = card("Report checkpoints (Target vs actual certified)").getByRole("button", { name: "Save", exact: true });
+  await ckSave.click();
+  const ckErr = await waitState(ckSave, "error", 10000);
+  ok("erp06-nits (2): the checkpoints' own Save refuses the bad date and says why", ckErr && /not a date/i.test(await alertText()), JSON.stringify({ ckErr, alert: await alertText() }));
+  await ck.fill("2031-03-01");
+  await ckSave.click();
+  const ckOk = await waitState(ckSave, "success", 10000);
+  const stored2 = (await req(admin, "GET", "/api/defaults")).data.item?.report_checkpoints ?? "";
+  ok("erp06-nits (2): the checkpoints' own Save stores them", ckOk && stored2 === "2031-03-01", JSON.stringify({ ckOk, stored2 }));
+});
+await req(admin, "PUT", "/api/defaults", { report_checkpoints: ckBefore }, 200);
+
 await browser.close();
 finish();
