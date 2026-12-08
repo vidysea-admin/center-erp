@@ -88,7 +88,7 @@ export const GET = apiHandler(async (req: NextRequest) => {
       Date: r.entry_date ? new Date(r.entry_date).toISOString().slice(0, 10) : "",
       Head: r.head, Subhead: r.subhead, Type: r.head_type ?? "",
       Amount: r.amount, Location: r.location, Batch: r.batch, "Job role": r.job_role,
-      Trainer: r.trainer, Description: r.note, "Entered by": r.entered_by,
+      Trainer: r.trainer, Description: r.note,
       // QA-1828b: the workbook gets the same columns as the screen in the SAME change. The P&L
       // export was fixed one cycle late for exactly this reason (QA-1959) - the producer changed
       // and the consumer did not, so the file and the screen disagreed about one number.
@@ -98,6 +98,8 @@ export const GET = apiHandler(async (req: NextRequest) => {
       "Payment reference": r.payment_ref ?? "—",
       "Requested amount": r.requested_amount ?? r.amount,
       "Pre-approved": r.pre_approved ?? "—",
+      // 7 Dec 2026 meeting: "Entered by" is now "Requested by", before the approval, as on the screens.
+      "Requested by": r.entered_by,
       // mtg-a3 R5: the same two columns as the screen, from the same costRollup stamp.
       "Approval": r.approved_by ?? "—",
       "Approval date": r.approved_on ? istDayOf(new Date(r.approved_on)) : "—",

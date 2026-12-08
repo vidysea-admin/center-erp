@@ -1419,6 +1419,32 @@ if (browser) {
       t.includes("Not paid") && !/Payment Pending/i.test(t), t.slice(0, 300));
   });
 
+  // 7 Dec 2026 meeting: "Source / Entered by" becomes "Requested by" and sits before the approval;
+  // "Requested" becomes "Requested amount". Same words on Costs, on Finance and in the Excel.
+  await arm("ui (7 Dec): 'Requested by' before 'Approval', and 'Requested amount', on Costs and Finance", async () => {
+    const norm = (h) => h.replace(/[^A-Za-z /]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+    const check = async (where, heads) => {
+      const n = heads.map(norm);
+      const iBy = n.indexOf("requested by"), iAppr = n.indexOf("approval");
+      ok(`ui (7 Dec) ${where}: a 'Requested by' column comes before 'Approval'`, iBy >= 0 && iAppr >= 0 && iBy < iAppr, JSON.stringify(n));
+      ok(`ui (7 Dec) ${where}: no 'Entered by' / 'Source / Entered by' column is left`, !n.some((h) => /entered by/.test(h)), JSON.stringify(n));
+      ok(`ui (7 Dec) ${where}: the amount asked for is headed 'Requested amount', not bare 'Requested'`,
+        n.includes("requested amount") && !n.includes("requested"), JSON.stringify(n));
+    };
+    await apage.goto(BASE + "/costs", { waitUntil: "domcontentloaded" });
+    const ledger = apage.getByRole("heading", { name: /^All cost entries/, level: 3 }).locator("..").locator("..");
+    await ledger.locator("tbody").first().waitFor();
+    await check("Costs ledger", (await ledger.locator("thead th").allInnerTexts()));
+    await apage.goto(BASE + "/finance", { waitUntil: "domcontentloaded" });
+    const reg = apage.getByRole("heading", { name: "Cost entry register", level: 2 }).locator("..").locator("..");
+    await reg.locator("tbody").first().waitFor();
+    await check("Finance register", (await reg.locator("thead th").allInnerTexts()));
+    const xl = XLSX.read((await reqBuffer(approverB.cookie, "/api/reports/costs/export")).data, { type: "buffer" });
+    const keys = Object.keys(XLSX.utils.sheet_to_json(xl.Sheets["cost entry register"])[0] ?? {});
+    ok("ui (7 Dec) Excel: 'Requested by' replaces 'Entered by' and comes before 'Approval'; 'Requested amount' stays",
+      keys.includes("Requested by") && keys.includes("Requested amount") && !keys.includes("Entered by") && keys.indexOf("Requested by") < keys.indexOf("Approval"), JSON.stringify(keys));
+  });
+
   // -352: an unpaid row opened for editing showed TODAY as its Payment date. Plain Save never wrote it
   // (the PATCH whitelist leaves paid_on out), but the form claimed a payment that had not happened.
   await arm("ui-352: Payment date is empty for an unpaid row", async () => {

@@ -7730,7 +7730,7 @@ export async function stampCostApprovals(entries: any[]): Promise<void> {
       e.approved_basis = "pre_approved_applied";
     } else {
       // 7 Dec 2026 meeting: "Direct (Admin)" under an "Approved by" header read as if someone had
-      // approved it. The cell now says plainly that nobody did; who posted it is in "Entered by".
+      // approved it. The cell now says plainly that nobody did; who posted it is in "Requested by".
       e.approved_by_kind = "direct" as CostApprovalKind;
       e.approved_by = "No approval taken";
       e.approved_by_id = null;

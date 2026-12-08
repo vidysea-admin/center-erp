@@ -547,9 +547,20 @@ function CostsInner() {
                 // QA-2852: an unapproved head is marked in the register as in the picker (GET /api/costs sends its status).
                 { key: "category", label: "Category", sortable: true, sortValue: (r: any) => r.category?.name, render: (r: any) => `${r.category?.name ?? ""}${costHeadApprovalNote(r.category)}` },
                 { key: "amount", label: "Amount", sortable: true, render: (r: any) => `₹${(r.amount ?? 0).toLocaleString("en-IN")}` },
-                { key: "requested_amount", label: "Requested", sortable: true, render: (r: any) => r.requested_amount && Number(r.requested_amount) !== Number(r.amount) ? `₹${Number(r.requested_amount).toLocaleString("en-IN")}` : "—" },
+                { key: "requested_amount", label: "Requested amount", sortable: true, render: (r: any) => r.requested_amount && Number(r.requested_amount) !== Number(r.amount) ? `₹${Number(r.requested_amount).toLocaleString("en-IN")}` : "—" },
                 { key: "payment_status", label: "Payment", sortable: true, filterable: true, sortValue: (r: any) => (r.payment_status ? paymentStatusLabel(r.payment_status) : undefined), filterText: (r: any) => paymentStatusLabel(r.payment_status), render: (r: any) => paymentStatusLabel(r.payment_status) },
                 { key: "payment_ref", label: "Payment ref", mobile: false, render: (r: any) => r.payment_ref ?? "—" },
+                {
+                  // 7 Dec 2026 meeting: "Source / Entered by" is now "Requested by", placed before the approval.
+                  // QA-039: provenance on cost rows — the person who entered it, or the sheet
+                  // the seed absorbed it from (the note records "… — from AVPL <tab>").
+                  key: "entered_by", label: "Requested by", mobile: false, filterable: true,
+                  filterText: (r: any) => r.entered_by?.name ?? (/from (AVPL [\w -]+)/.exec(r.note ?? "")?.[1] ?? "—"),
+                  render: (r: any) => r.entered_by?.name
+                    ?? (/from (AVPL [\w -]+)/.exec(r.note ?? "")?.[1]
+                      ? <span className="text-xs text-gray-500">{/from (AVPL [\w -]+)/.exec(r.note ?? "")![1]}</span>
+                      : <span className="text-gray-400">—</span>),
+                },
                 // mtg-a3 R5: from the same stamp as the Finance register and the Excel export.
                 { key: "approved_by", label: "Approval", sortable: true, filterable: true, sortValue: (r: any) => r.approved_by ?? "", render: (r: any) => r.approved_by ?? "—" },
                 { key: "approved_on", label: "Approval date", sortable: true, mobile: false, sortValue: (r: any) => r.approved_on ? new Date(r.approved_on).getTime() : null, render: (r: any) => r.approved_on ? fmtDate(r.approved_on) : "—" },
@@ -559,16 +570,6 @@ function CostsInner() {
                 { key: "note", label: "Note", mobile: false },
                 // -353: the bill, if one was attached before approval.
                 { key: "bill_files", label: "Bill", mobile: false, render: (r: any) => <BillLinks files={r.bill_files} /> },
-                {
-                  // QA-039: provenance on cost rows — the person who entered it, or the sheet
-                  // the seed absorbed it from (the note records "… — from AVPL <tab>").
-                  key: "entered_by", label: "Source / Entered by", mobile: false, filterable: true,
-                  filterText: (r: any) => r.entered_by?.name ?? (/from (AVPL [\w -]+)/.exec(r.note ?? "")?.[1] ?? "—"),
-                  render: (r: any) => r.entered_by?.name
-                    ?? (/from (AVPL [\w -]+)/.exec(r.note ?? "")?.[1]
-                      ? <span className="text-xs text-gray-500">{/from (AVPL [\w -]+)/.exec(r.note ?? "")![1]}</span>
-                      : <span className="text-gray-400">—</span>),
-                },
                 // QA-2483: the affordance, not the right. Umesh: "cost and finance wali kisi bhi
                 // tables mai naa koi edit button hai and naa hi delete buttons", and Manish looking
                 // for it live on the call and not finding it. Until now the ONLY way to correct a

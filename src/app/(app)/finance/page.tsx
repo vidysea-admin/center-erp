@@ -173,7 +173,7 @@ function FinanceInner() {
   const CARD_TABLES: Record<string, { label: string; rows: any[]; columns: [string, string][] }> = {
     actual: { label: L.actual ?? "Actual spend", rows: data?.register ?? [],
       columns: [["entry_date", "Date"], ["head", "Cost head"], ["subhead", "Subhead"], ["amount", "Amount"],
-                ["location", "Centre"], ["batch", "Batch"], ["job_role", "Job role"], ["entered_by", "Entered by"]] },
+                ["location", "Centre"], ["batch", "Batch"], ["job_role", "Job role"], ["entered_by", "Requested by"]] },
     budget: { label: L.budget ?? "Budget", rows: (data?.by_head ?? []).filter((h: any) => h.budget),
       columns: [["head", "Cost head"], ["budget", "Budget"], ["amount", "Actual"], ["budget_basis", "Budget taken from"]] },
     variance: { label: L.variance ?? "Variance", rows: (data?.by_head ?? []).filter((h: any) => h.budget),
@@ -554,13 +554,14 @@ function FinanceInner() {
             { key: "payment_status", label: "Payment status", sortable: true, filterable: true, sortValue: (r: any) => (r.payment_status ? paymentStatusLabel(r.payment_status) : undefined), filterText: (r: any) => (r.payment_status ? paymentStatusLabel(r.payment_status) : ""), render: (r: any) => (r.payment_status ? paymentStatusLabel(r.payment_status) : <span className="text-gray-300">Not recorded</span>) },
             { key: "paid_on", label: "Paid on", sortable: true, render: (r: any) => r.paid_on ? String(r.paid_on).slice(0, 10) : <span className="text-gray-300">—</span> },
             { key: "payment_ref", label: "Payment ref", sortable: true, filterable: true, render: (r: any) => r.payment_ref || <span className="text-gray-300">—</span> },
-            { key: "requested_amount", label: "Requested", sortable: true, sortValue: (r: any) => r.requested_amount ?? r.amount, render: (r: any) => r.requested_amount && Number(r.requested_amount) !== Number(r.amount) ? rupee(r.requested_amount) : <span className="text-gray-300">—</span> },
+            { key: "requested_amount", label: "Requested amount", sortable: true, sortValue: (r: any) => r.requested_amount ?? r.amount, render: (r: any) => r.requested_amount && Number(r.requested_amount) !== Number(r.amount) ? rupee(r.requested_amount) : <span className="text-gray-300">—</span> },
             { key: "pre_approved", label: "Pre-approved", minWidth: 160, render: (r: any) => r.pre_approved || <span className="text-gray-300">—</span> },
+            // 7 Dec 2026 meeting: "Entered by" is now "Requested by", placed before the approval.
+            { key: "entered_by", label: "Requested by", sortable: true, filterable: true, render: (r: any) => r.entered_by },
             // mtg-a3 R5: from the approval request's decided_by / decided_at (or "Pre-approved" /
             // "No approval taken" when nobody was asked) - the same stamp the ledger and the Excel carry.
             { key: "approved_by", label: "Approval", sortable: true, filterable: true, sortValue: (r: any) => r.approved_by ?? "", render: (r: any) => r.approved_by || <span className="text-gray-300">—</span> },
             { key: "approved_on", label: "Approval date", sortable: true, sortValue: (r: any) => String(r.approved_on ?? ""), render: (r: any) => (r.approved_on ? fmtDT(r.approved_on) : <span className="text-gray-300">—</span>) },
-            { key: "entered_by", label: "Entered by", sortable: true, filterable: true, render: (r: any) => r.entered_by },
             // QA-2483: omitted entirely rather than rendered blank for a finance.view-only reader,
             // so an 18-column table does not grow a nineteenth empty one for most of its audience.
             ...(canApproveCosts || (data?.register ?? []).some((r: any) => r.is_mine) ? [{
