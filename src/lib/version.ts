@@ -251,7 +251,8 @@ const RELEASE_NOTE_ARCHIVE_283 =
 // -358 note: the -357 digest checkbox becomes an On/Off switch that saves on click (Umesh, 3 Dec). No number is quoted.
 // -359 note: the cost "Approved by" column is renamed "Approval", and a cost nobody approved says "No approval taken" (Umesh, 7 Dec). No number is quoted.
 // -360 note: a cost payment status "Payment Pending" is shown as "Not paid" on screens, the filter and the Excel export; the stored value is unchanged (Umesh, 7 Dec). No number is quoted.
-export const RELEASE = "2026.08.14-360";
+// -361 note: cost columns "Source / Entered by" / "Entered by" become "Requested by" before the approval, and "Requested" becomes "Requested amount" (Umesh, 7 Dec). No number is quoted.
+export const RELEASE = "2026.08.14-361";
 const RELEASE_NOTE_ARCHIVE_318 =
   "-318 changes what you can see about someone who was dropped from a batch, and what the screen "  +
   "says when several things are done at once and some of them fail. "  +
@@ -323,6 +324,11 @@ const RELEASE_NOTE_ARCHIVE_321 =
 // planning tracker keeps batches waiting for results). Each was shown by the unit's own checks; the pass was recorded by the
 // checker. No number is quoted.
 export const RELEASE_NOTE_CURRENT =
+  "-361: on Costs, on the Finance cost register and in the cost Excel export, the column Source / Entered by (on Finance, Entered by) is now called Requested by and sits just before Approval, so who asked for a cost and who approved it are read side by side. " +
+  "The column Requested is now called Requested amount. Only the names and the order change; the entries, the filters and the totals are as before.";
+
+// -361: the -360 note moved here unchanged when -361 became current.
+const RELEASE_NOTE_ARCHIVE_360 =
   "-360: on Costs and Finance, and in the cost Excel export, a cost that has not been paid yet now says Not paid instead of Payment Pending. " +
   "The payment status filter offers Not paid and Paid. Nothing about the cost itself changes: who entered it, the amount, the approval and Mark paid work as before.";
 
@@ -2466,6 +2472,8 @@ const RELEASE_NOTE_ARCHIVE =
   // -358: ARCHIVE_357 wired in here in the SAME bump that declared it, same discipline.
   // -359: ARCHIVE_358 wired in here in the SAME bump that declared it, same discipline.
   // -360: ARCHIVE_359 wired in here in the SAME bump that declared it, same discipline.
+  // -361: ARCHIVE_360 wired in here in the SAME bump that declared it, same discipline.
+  RELEASE_NOTE_ARCHIVE_360 + " " +
   RELEASE_NOTE_ARCHIVE_359 + " " +
   RELEASE_NOTE_ARCHIVE_358 + " " +
   RELEASE_NOTE_ARCHIVE_357 + " " +
