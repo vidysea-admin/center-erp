@@ -6941,6 +6941,17 @@ ok(`-111: no API error in this run carries a Rule/DEC/QA code (${codeLeaks.lengt
   await req("PATCH", `/api/batches/${done._id}`, { target_certified: null }, 200);
   const doneRaw = await dbt.collection("batches").findOne({ _id: new ObjectId(idOf(done)) });
   ok("erp06: null clears the target on a closed batch too", doneRaw && !("target_certified" in doneRaw), JSON.stringify(doneRaw?.target_certified));
+  // erp06-nits (1): on a closed batch the Admin form sends the SIDH id WITH the target - both annotations, one save
+  const sidE06 = "E06N" + Date.now();
+  const both = await req("PATCH", `/api/batches/${done._id}`, { govt_batch_id: sidE06, target_certified: 7 }, 200);
+  ok("erp06-nits: an Admin saves the SIDH id and the target together on a closed batch", both.data.item?.target_certified === 7 && both.data.item?.govt_batch_id === sidE06, JSON.stringify(both.data).slice(0, 200));
+  {
+    const savedCk = cookie; cookie = await loginAs("ops@vidysea.com", "CiOnly@123");
+    const opsBoth = await req("PATCH", `/api/batches/${done._id}`, { govt_batch_id: sidE06 + "X", target_certified: 8 });
+    cookie = savedCk;
+    ok("erp06-nits: a non-Admin cannot ride the SIDH id in with a target on a closed batch", opsBoth.status === 409 && /only an Admin/i.test(JSON.stringify(opsBoth.data)), `${opsBoth.status} ${JSON.stringify(opsBoth.data).slice(0, 160)}`);
+  }
+  await req("PATCH", `/api/batches/${done._id}`, { govt_batch_id: sidE06, target_size: 9 }, 409);
   await req("PATCH", `/api/batches/${done._id}`, { target_certified: 0 }, 200); // back to a real 0 target, so B's counts below stay as asserted
   // review: a target with no planned end is counted, never silently dropped
   const a4 = await mk(tA);

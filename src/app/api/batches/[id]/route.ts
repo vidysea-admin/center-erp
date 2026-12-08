@@ -331,7 +331,9 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
   // letting it answer 200 having done nothing.
   const closed = ["Completed", "Cancelled"].includes(batch.status);
   const asked = [...PATCHABLE, "location", "program"].filter((f) => body[f] !== undefined);
-  const idOnly = asked.length > 0 && asked.every((f) => f === "govt_batch_id");
+  // erp06-nits: the closed-batch Admin form sends the SIDH id on every save, so a target typed beside it travels
+  // with it. Both are annotations; the SIDH id still needs an Admin, and any third field keeps the freeze.
+  const idOnly = asked.includes("govt_batch_id") && asked.every((f) => f === "govt_batch_id" || f === "target_certified");
   // QA-3034: a budget on its own is a finance annotation, not a change to the batch, so it is still
   // recordable on a closed batch (the figure is usually reviewed after delivery). Budget plus any other
   // field keeps the freeze.
