@@ -203,9 +203,9 @@ export function Chip({ value, label }: { value?: string | null; label?: string |
 type BtnState = "idle" | "pending" | "success" | "error";
 const BTN_ERROR_MS = 2500;
 const BTN_UNSET = Symbol("unset");
-export function Btn({ children, onClick, kind = "primary", disabled, type = "button", small, feedback, resetKey }: {
+export function Btn({ children, onClick, kind = "primary", disabled, type = "button", small, feedback, resetKey, testId }: {
   children: ReactNode; onClick?: (...args: any[]) => unknown; kind?: "primary" | "ghost" | "danger"; disabled?: boolean; type?: "button" | "submit"; small?: boolean;
-  feedback?: boolean; resetKey?: string | number | boolean | null;
+  feedback?: boolean; resetKey?: string | number | boolean | null; testId?: string;
 }) {
   const [state, setState] = useState<BtnState>("idle");
   // React's `disabled` is not synchronous: two clicks in one tick both land before it paints. The ref
@@ -259,7 +259,7 @@ export function Btn({ children, onClick, kind = "primary", disabled, type = "but
   })[kind];
   const icon = small ? "h-3 w-3" : "h-3.5 w-3.5";
   return (
-    <button type={type} onClick={handle} disabled={disabled || state === "pending"} aria-busy={state === "pending" ? true : undefined}
+    <button type={type} onClick={handle} data-testid={testId} disabled={disabled || state === "pending"} aria-busy={state === "pending" ? true : undefined}
       data-save-state={state} className={`${base} ${styles} rounded-lg font-medium transition-colors whitespace-nowrap`}>
       {state === "pending" && (
         <svg aria-hidden="true" data-btn-icon="spinner" className={`${icon} mr-1.5 inline-block animate-spin align-[-2px]`} viewBox="0 0 24 24" fill="none">
@@ -1782,5 +1782,36 @@ export function BillLinks({ files, count, none = "—" }: { files?: unknown; cou
         </a>
       ))}
     </span>
+  );
+}
+
+// #7/#8/#9 (Umesh, 8 Dec): who brought a student in. One seat holds one of three states - a mobiliser, "No
+// mobilisation" (came on their own) or "Not set" (nobody has said yet) - and every staff door into a batch offers
+// the same dropdown: the ACTIVE mobilisers of that batch's centre, plus "No mobiliser". `clearLabel` adds a third
+// value that sets a seat back to Not set (the bulk bar and a card need it; an enrolment door does not, blank is it).
+export const MOBILISER_NONE = "none";
+export function mobilisationLabel(m: { mobiliser?: { name?: string } | string | null; no_mobiliser?: boolean } | null | undefined): string {
+  if (m?.mobiliser && typeof m.mobiliser === "object" && m.mobiliser.name) return m.mobiliser.name;
+  if (m?.no_mobiliser) return "No mobilisation";
+  return "Not set";
+}
+export function useCentreMobilisers(locationId?: string | null): any[] {
+  const [items, setItems] = useState<any[]>([]);
+  useEffect(() => {
+    if (!locationId) { setItems([]); return; }
+    api(`/api/master-lists/mobilisers?location=${encodeURIComponent(locationId)}`).then((d) => setItems(d.items ?? [])).catch(() => setItems([]));
+  }, [locationId]);
+  return items;
+}
+export function MobiliserPicker({ mobilisers, value, onChange, blankLabel = "Mobiliser: not set", clearLabel, testId, className, disabled }: {
+  mobilisers: any[]; value: string; onChange: (v: string) => void; blankLabel?: string; clearLabel?: string; testId?: string; className?: string; disabled?: boolean;
+}) {
+  return (
+    <select data-testid={testId} className={className ?? "rounded border border-gray-300 px-2 py-1 text-sm"} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{blankLabel}</option>
+      {mobilisers.map((m) => <option key={m._id} value={m._id}>{m.name}</option>)}
+      <option value={MOBILISER_NONE}>No mobiliser (came on their own)</option>
+      {clearLabel && <option value="__clear">{clearLabel}</option>}
+    </select>
   );
 }

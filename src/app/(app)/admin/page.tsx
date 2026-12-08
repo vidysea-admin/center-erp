@@ -1257,9 +1257,9 @@ function Approvals({ error, setError }: any) {
 function MasterLists({ error, setError }: any) {
   // QA-118/119 (15/08): job roles and schemes join the editable masters. Schemes carry
   // the hours-and-money facts (Manish's data) that make the assessment threshold honest.
-  const [lists, setLists] = useState<any>({ "cost-categories": [], "drop-reasons": [], "job-roles": [], "schemes": [] });
+  const [lists, setLists] = useState<any>({ "cost-categories": [], "drop-reasons": [], "job-roles": [], "schemes": [], "mobilisers": [] });
   const [names, setNames] = useState<any>({});
-  const TITLES: Record<string, string> = { "cost-categories": "Cost Categories", "drop-reasons": "Drop Reasons", "job-roles": "Job Roles", "schemes": "Schemes (hours & amount)" };
+  const TITLES: Record<string, string> = { "cost-categories": "Cost Categories", "drop-reasons": "Drop Reasons", "job-roles": "Job Roles", "schemes": "Schemes (hours & amount)", "mobilisers": "Mobilisers" };
 
   const load = () => Promise.all(
     Object.keys(lists).map((l) => api(`/api/master-lists/${l}`).then((d) => ({ l, items: d.items }))),
@@ -1281,6 +1281,8 @@ function MasterLists({ error, setError }: any) {
         <Section key={list} title={TITLES[list] ?? list}>
           {list === "cost-categories" ? (
             <CostHeads items={items} reload={load} setError={setError} />
+          ) : list === "mobilisers" ? (
+            <Mobilisers items={items} reload={load} setError={setError} />
           ) : list === "schemes" ? (
             <div className="mb-3 overflow-x-auto">
               <table className="w-full text-sm">
@@ -1300,7 +1302,7 @@ function MasterLists({ error, setError }: any) {
           )}
           {/* Cost heads carry their own Add form — a bare name box cannot say which head a subhead
               belongs under, and a subhead created without a parent is a head nobody meant to make. */}
-          {list !== "cost-categories" && (
+          {list !== "cost-categories" && list !== "mobilisers" && (
             <div className="flex gap-2">
               <input className={inputCls} placeholder="New entry…" value={names[list] ?? ""} onChange={(e) => setNames({ ...names, [list]: e.target.value })} />
               <Btn small feedback resetKey={names[list] ?? ""} onClick={() => add(list)} disabled={!names[list]}>Add</Btn>
@@ -1308,6 +1310,84 @@ function MasterLists({ error, setError }: any) {
           )}
         </Section>
       ))}
+    </div>
+  );
+}
+
+// #7/#8/#9 (Umesh, 8 Dec): who brought each student in. A mobiliser serves one or more centres; the
+// enrolment dropdowns offer only the active mobilisers of the batch's centre. The rate is per candidate.
+// A rate left blank saves the placeholder and is marked "not confirmed" until a real one is typed: the
+// batch Costs tab refuses to turn a placeholder into money. Rates are money, so the column (and the
+// API field) exists only for a reader holding finance.view, the same rule as cost-head budgets.
+function Mobilisers({ items, reload, setError }: { items: any[]; reload: () => void; setError: (s: string) => void }) {
+  const { can, loaded } = usePerms();
+  const showMoney = loaded && can("finance.view");
+  const [locations, setLocations] = useState<any[]>([]);
+  useEffect(() => { api("/api/locations?limit=2000").then((d) => setLocations(d.items ?? [])).catch(() => {}); }, []);
+  const [f, setF] = useState<any>({ name: "", phone: "", locations: [] as string[], rate: "" });
+
+  async function add() {
+    try {
+      await api("/api/master-lists/mobilisers", { method: "POST", json: { name: f.name, phone: f.phone, locations: f.locations, ...(showMoney ? { rate: f.rate } : {}) } });
+      setF({ name: "", phone: "", locations: [], rate: "" });
+      reload();
+    } catch (e: any) { setError(e.message); throw e; }
+  }
+  async function save(id: string, patch: any) {
+    try { await api(`/api/master-lists/mobilisers/${id}`, { method: "PATCH", json: patch }); reload(); }
+    catch (e: any) { setError(e.message); throw e; }
+  }
+  const picked = (e: any) => Array.from(e.target.selectedOptions as HTMLCollectionOf<HTMLOptionElement>).map((o) => o.value);
+
+  return (
+    <div className="mb-3" data-testid="mobilisers-section">
+      {items.length === 0 && <p className="mb-2 text-xs text-gray-500">No mobilisers yet. Add one below.</p>}
+      <div className="space-y-2">
+        {items.map((m) => <MobiliserRow key={`${m._id}:${m.updatedAt}`} m={m} locations={locations} showMoney={showMoney} onSave={save} />)}
+      </div>
+      <div className="mt-3 grid gap-2 rounded border border-gray-200 p-2 md:grid-cols-2">
+        <input data-testid="mobiliser-new-name" className={inputCls} placeholder="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <input className={inputCls} placeholder="Phone (optional)" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+        <select data-testid="mobiliser-new-centres" multiple className={`${inputCls} h-20`} value={f.locations} onChange={(e) => setF({ ...f, locations: picked(e) })}>
+          {locations.map((l) => <option key={l._id} value={l._id}>{l.name}</option>)}
+        </select>
+        {showMoney && <input className={inputCls} type="number" min={0} placeholder="Rate per candidate, ₹ (blank = placeholder)" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} />}
+        <div className="md:col-span-2"><Btn small feedback resetKey={JSON.stringify(f)} onClick={add} disabled={!f.name || f.locations.length === 0} testId="mobiliser-add">Add mobiliser</Btn></div>
+      </div>
+      <p className="mt-2 text-xs text-gray-500">
+        Centres: hold Ctrl to pick more than one. A blank rate saves a placeholder, and the batch Costs tab will not suggest a cost from it until a real rate is saved here.
+      </p>
+    </div>
+  );
+}
+
+function MobiliserRow({ m, locations, showMoney, onSave }: { m: any; locations: any[]; showMoney: boolean; onSave: (id: string, patch: any) => Promise<void> }) {
+  const ids = (m.locations ?? []).map((l: any) => String(l?._id ?? l));
+  const [f, setF] = useState<any>({ phone: m.phone ?? "", locations: ids, rate: m.rate_confirmed ? String(m.rate ?? "") : "", active: m.active !== false });
+  const dirty = f.phone !== (m.phone ?? "") || f.active !== (m.active !== false) || [...f.locations].sort().join() !== [...ids].sort().join()
+    || (showMoney && f.rate !== (m.rate_confirmed ? String(m.rate ?? "") : ""));
+  const names = ids.map((id: string) => locations.find((l) => String(l._id) === id)?.name).filter(Boolean);
+  const cell = "rounded border border-gray-200 px-2 py-1 text-sm";
+  return (
+    <div data-mobiliser-id={m._id} className={`rounded border p-2 ${m.active === false ? "border-gray-100 opacity-60" : "border-gray-200"}`}>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-medium">{m.name}</span>
+        {m.active === false && <span className="rounded bg-gray-100 px-1.5 text-xs text-gray-600">Inactive</span>}
+        <span className="text-xs text-gray-500">{names.length ? names.join(", ") : "No centre"}</span>
+        {showMoney && (m.rate_confirmed
+          ? <span className="text-xs text-gray-700">₹{Number(m.rate ?? 0).toLocaleString("en-IN")} per candidate</span>
+          : <span className="text-xs text-amber-700">₹{Number(m.rate ?? 0).toLocaleString("en-IN")} (placeholder, not confirmed)</span>)}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <input className={`${cell} w-36`} placeholder="Phone" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+        <select multiple className={`${cell} h-16 w-48`} value={f.locations} onChange={(e) => setF({ ...f, locations: Array.from(e.target.selectedOptions).map((o) => o.value) })}>
+          {locations.map((l) => <option key={l._id} value={l._id}>{l.name}</option>)}
+        </select>
+        {showMoney && <input data-testid="mobiliser-rate" className={`${cell} w-32`} type="number" min={0} placeholder="Rate ₹" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} />}
+        <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active</label>
+        <Btn small feedback resetKey={JSON.stringify(f)} disabled={!dirty} testId="mobiliser-save"
+          onClick={() => onSave(m._id, { phone: f.phone, locations: f.locations, active: f.active, ...(showMoney && f.rate !== "" ? { rate: f.rate } : {}) })}>Save</Btn>
+      </div>
     </div>
   );
 }

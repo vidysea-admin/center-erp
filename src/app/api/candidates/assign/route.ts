@@ -3,7 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireEdit, HttpError, readJson, translateError } from "@/lib/authz";
 import { requirePerm } from "@/lib/permissions";
 import { Candidate } from "@/models";
-import { assertBatchJoinable, assertCandidateJoinScope, assignCandidateToBatch } from "@/lib/rules";
+import { assertBatchJoinable, assertCandidateJoinScope, assignCandidateToBatch, resolveMobiliserPick } from "@/lib/rules";
 import { getDefaults } from "@/lib/defaults";
 
 // Bulk assign candidates to a batch. Body: { batch, candidate_ids: [], joined_on? }
@@ -21,6 +21,8 @@ export const POST = apiHandler(async (req: NextRequest) => {
   // (rules.ts assertBatchJoinable), shared with the members door and the importer. Behaviour delta, said
   // out loud: this door gains Rule 1 (a halted centre refuses joins), which members POST already enforced.
   const batch = await assertBatchJoinable(user, batchId);
+  // #7/#8/#9: one optional mobiliser for every ticked candidate - refused here, before anyone joins.
+  const mobilisation = await resolveMobiliserPick(batch, body.mobiliser === "" ? undefined : body.mobiliser);
 
   // 2026-08-11: assignment of an ineligible candidate warns (eligibility flips month to
   // month); enrollment completion is where the hard gate sits.
@@ -51,7 +53,7 @@ export const POST = apiHandler(async (req: NextRequest) => {
       // of the members door (QA-273 / ARCHITECTURE.md section 3.1) and the importer is its third caller.
       // QA-892: `undefined`, not `new Date()` - the default belongs to addMemberChecked.
       const joined = await assignCandidateToBatch({
-        batch, candidate: c0, joinedOn: joined_on ? new Date(joined_on) : undefined, actorId: user.id, defaults,
+        batch, candidate: c0, joinedOn: joined_on ? new Date(joined_on) : undefined, actorId: user.id, defaults, mobilisation,
       });
       const m = joined.member;
       // -131 (QA-277): `warning` carries BOTH the roster warning and the eligibility text, kept rather

@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireRole, HttpError, readJson } from "@/lib/authz";
-import { CostCategory, DropReason, FailureReason, JobRole, Scheme } from "@/models";
+import { CostCategory, DropReason, FailureReason, JobRole, Mobiliser, Scheme } from "@/models";
 import { audit } from "@/lib/audit";
-import { coerceExtras, assertMayWriteCategoryMoney } from "../route";
+import { coerceExtras, assertMayWriteCategoryMoney, maskMobiliserRate } from "../route";
 import { hasPermission, FINANCE_VIEW, maskCostCategoryMoney } from "@/lib/permissions";
 import { COST_CATEGORY_PREAPPROVAL_FIELDS } from "@/lib/permissions";
 import { ApprovalRequest } from "@/models";
@@ -15,12 +15,14 @@ import { Types } from "mongoose";
 // creation. No DELETE: a master row someone once used is history — deactivate it instead.
 const LISTS: Record<string, any> = {
   "cost-categories": CostCategory, "drop-reasons": DropReason, "failure-reasons": FailureReason,
-  "job-roles": JobRole, "schemes": Scheme,
+  "job-roles": JobRole, "schemes": Scheme, "mobilisers": Mobiliser,
 };
 const FIELDS: Record<string, string[]> = {
   "cost-categories": ["name", "active"], "drop-reasons": ["name", "active"], "failure-reasons": ["name", "active"],
   "job-roles": ["name", "code", "active"],
   "schemes": ["name", "code", "total_hours", "min_required_hours", "amount_received", "active"],
+  // #7/#8/#9: phone, rate and centres go through the create door's coercion below, not a second copy.
+  "mobilisers": ["name", "active"],
 };
 const NUMERIC = new Set(["total_hours", "min_required_hours", "amount_received"]);
 
@@ -137,12 +139,18 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
     }
     Object.assign(doc, set);
   }
+  if (list === "mobilisers") {
+    await assertMayWriteCategoryMoney(user, list, body, true);
+    Object.assign(doc, await coerceExtras(list, body));
+  }
   if (list !== "cost-categories") await doc.save();
   await audit({ entity: "MasterList", entityId: doc._id, field: list, newValue: `updated ${doc.name}`, actor: user.id });
   // The response is the row that was just written, so it carries the money the request may have
   // set. Masked on the way out like every other read of this list — an Admin without the grant can
   // edit a description here and must not learn the budget from the reply.
   // Only this list has money on it; every other master returns exactly what it always did.
+  // #7/#8/#9: a mobiliser's rate is masked the same way; its own return keeps the pinned line below intact.
+  if (list === "mobilisers") return NextResponse.json({ item: maskMobiliserRate([doc.toObject()], await hasPermission(user, FINANCE_VIEW))[0] });
   const item = list === "cost-categories"
     ? maskCostCategoryMoney(doc.toObject(), await hasPermission(user, FINANCE_VIEW))
     : doc;

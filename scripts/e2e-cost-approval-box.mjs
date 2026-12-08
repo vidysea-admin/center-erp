@@ -1335,6 +1335,137 @@ try {
       JSON.stringify({ sec: await nf.page.locator('[data-testid="expenses-section"]').count(), asked: nfSeen.filter((u) => u.includes("/api/reports/costs")).length, st: nfApi.status }));
     await nf.context.close();
   });
+
+  // ---- M: mobilisers (#7/#8/#9, Umesh 8 Dec), driven on the real screens ---------------------------
+  // Admin keeps the list; the roster shows who brought each student in; ticking several cards on the
+  // Enrollment tab sets one mobiliser for all of them; the Costs tab offers "count x rate" per mobiliser and
+  // refuses to offer money off a placeholder rate.
+  {
+    const ms = Date.now().toString().slice(-6);
+    const mLoc = (await req(admin, "POST", "/api/locations", { code: "ZMB" + ms, name: `zzbox ${stamp} Mob Centre`, approval_status: "Approved" })).data?.item;
+    const mProg = (await req(admin, "POST", "/api/programs", { code: "ZMB" + ms, name: `zzbox ${stamp} Mob Prog`, trainer_skill: "ZMBSkill" + ms, duration_days: 15, buffer_days: 5, default_batch_size: 30, completion_deadline_days: 90 })).data?.item;
+    created.mob = { loc: mLoc?._id, prog: mProg?._id, mobs: [], cands: [], batch: null, head: null };
+    const mkMob = async (name, rate) => {
+      const r = await req(admin, "POST", "/api/master-lists/mobilisers", { name: `zzbox ${stamp} ${name}`, locations: [mLoc._id], rate });
+      if (r.data?.item?._id) created.mob.mobs.push(r.data.item._id);
+      return r.data?.item;
+    };
+    const mobReal = await mkMob("Ramesh", 500);
+    const mobPh = await mkMob("Placeholder", "");
+    const head = (await req(admin, "POST", "/api/master-lists/cost-categories", { name: `zzbox ${stamp} Mobilisation` })).data?.item;
+    created.mob.head = head?._id;
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const mBatch = (await req(admin, "POST", "/api/batches", { location: mLoc._id, program: mProg._id, planned_start: today, target_size: 20 })).data?.item;
+    created.mob.batch = mBatch?._id;
+    const mC = [];
+    for (let i = 0; i < 6; i++) {
+      const c = (await req(admin, "POST", "/api/candidates", { name: `zzbox ${stamp} Mob Kid ${i}`, phone: `6${i}3${ms}5`, location: mLoc._id, program: mProg._id })).data?.item;
+      if (c?._id) { mC.push(c); created.mob.cands.push(c._id); }
+    }
+    ok("[precondition] mobiliser fixtures made (centre, job role, two mobilisers, a Mobilisation head, a batch, six candidates)",
+      !!(mLoc && mProg && mobReal && mobPh && head && mBatch && mC.length === 6), JSON.stringify({ l: !!mLoc, p: !!mProg, a: !!mobReal, b: !!mobPh, h: !!head, bt: !!mBatch, c: mC.length }));
+    // Seats: 0-2 via Ramesh, 3 came on their own, 4 not set. 5 is joined through the pool drawer below.
+    for (let i = 0; i < 5; i++) {
+      await req(admin, "POST", `/api/batches/${mBatch._id}/members`, { candidate: mC[i]._id, mobiliser: i < 3 ? mobReal._id : i === 3 ? "none" : undefined });
+    }
+    const seats = async () => (await req(admin, "GET", `/api/batches/${mBatch._id}/members`)).data?.items ?? [];
+    const seatOf = (items, c) => items.find((m) => String(m.candidate?._id ?? m.candidate) === String(c._id));
+
+    await withBrowser(async (browser) => {
+      const A = await asPage(browser, "admin@vidysea.com", ADMIN_PW);
+      const p = A.page;
+      // settle() returns at once on a page that is already idle, so each write waits for its own response.
+      const acted = (method, part, act) => Promise.all([
+        p.waitForResponse((r) => r.request().method() === method && r.url().includes(part), { timeout: 20000 }).catch(() => null),
+        act(),
+      ]).then(([r]) => r);
+
+      // M1: Admin, Master Lists shows the list, says which rate is a placeholder, and adds one.
+      await p.goto(`${BASE}/admin?tab=${encodeURIComponent("Master Lists")}`, { waitUntil: "networkidle" });
+      const sec = p.locator('[data-testid="mobilisers-section"]');
+      await sec.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      const phRow = sec.locator(`[data-mobiliser-id="${mobPh._id}"]`);
+      const realRow = sec.locator(`[data-mobiliser-id="${mobReal._id}"]`);
+      ok("M1 Admin, Master Lists: a Mobilisers table lists both, the blank-rate one marked 'not confirmed'",
+        (await phRow.count()) === 1 && /not confirmed/i.test(await phRow.innerText().catch(() => "")) && (await realRow.count()) === 1 && !/not confirmed/i.test(await realRow.innerText().catch(() => "")),
+        JSON.stringify({ ph: await phRow.innerText().catch(() => ""), real: await realRow.innerText().catch(() => "") }));
+      await sec.locator('[data-testid="mobiliser-new-name"]').fill(`zzbox ${stamp} Added On Screen`);
+      await sec.locator('[data-testid="mobiliser-new-centres"]').selectOption(String(mLoc._id));
+      await acted("POST", "/api/master-lists/mobilisers", () => sec.locator('[data-testid="mobiliser-add"]').click());
+      const listed = ((await req(admin, "GET", `/api/master-lists/mobilisers?location=${mLoc._id}`)).data?.items ?? []).find((x) => x.name === `zzbox ${stamp} Added On Screen`);
+      if (listed?._id) created.mob.mobs.push(listed._id);
+      ok("M1 ...adding one with the rate left blank saves it for that centre at the placeholder, not confirmed",
+        listed?.rate === 100 && listed?.rate_confirmed === false, JSON.stringify(listed ?? { banner: (await p.locator("body").innerText().catch(() => "")).split("\n").filter((t) => /error|not|refus|must|cannot/i.test(t)).slice(0, 6), btnDisabled: await sec.locator('[data-testid="mobiliser-add"]').isDisabled().catch(() => "?") }));
+      // Editing the placeholder's rate on screen confirms it.
+      const added = sec.locator(`[data-mobiliser-id="${listed?._id}"]`);
+      await added.waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+      await added.locator('[data-testid="mobiliser-rate"]').fill("350");
+      await acted("PATCH", "/api/master-lists/mobilisers/", () => added.locator('[data-testid="mobiliser-save"]').click());
+      const after = ((await req(admin, "GET", "/api/master-lists/mobilisers")).data?.items ?? []).find((x) => x._id === listed?._id);
+      ok("M1 ...typing a rate on its row and saving confirms it", after?.rate === 350 && after?.rate_confirmed === true, JSON.stringify(after));
+
+      // M2: the roster column, three states.
+      await p.goto(`${BASE}/batches/${mBatch._id}?tab=Candidates`, { waitUntil: "networkidle" });
+      await p.getByText(mC[0].name).first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      const rowText = async (c) => (await p.locator("tr", { hasText: c.name }).first().innerText().catch(() => ""));
+      ok("M2 Roster: a Mobiliser column names the mobiliser, says 'No mobilisation' and 'Not set'",
+        (await rowText(mC[0])).includes(mobReal.name) && /No mobilisation/.test(await rowText(mC[3])) && /Not set/.test(await rowText(mC[4])),
+        JSON.stringify({ a: await rowText(mC[0]), b: await rowText(mC[3]), c: await rowText(mC[4]) }));
+
+      // M5: the pool drawer's dropdown, applied to the Add.
+      await p.getByRole("button", { name: "Add from pool" }).click();
+      const drawerPick = p.locator('[data-testid="pool-mobiliser"]');
+      await drawerPick.waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+      const offered = await drawerPick.locator("option").allInnerTexts().catch(() => []);
+      ok("M5 Add from pool: the Mobiliser dropdown offers this centre's mobilisers and 'No mobiliser'",
+        offered.some((t) => t.includes(mobReal.name)) && offered.some((t) => /No mobiliser/.test(t)), JSON.stringify(offered));
+      await drawerPick.selectOption(String(mobPh._id));
+      await acted("POST", `/api/batches/${mBatch._id}/members`, () => p.locator("div.rounded-lg.border", { hasText: mC[5].name }).getByRole("button", { name: "Add", exact: true }).first().click());
+      ok("M5 ...a student added with a pick carries it", seatOf(await seats(), mC[5])?.mobiliser?.name === mobPh.name, JSON.stringify(seatOf(await seats(), mC[5])?.mobiliser));
+
+      // M3: Enrollment tab - tick three cards, one mobiliser for all of them, one click.
+      await p.goto(`${BASE}/batches/${mBatch._id}?tab=Enrollment`, { waitUntil: "networkidle" });
+      const card = (c) => p.locator("div.rounded-xl", { hasText: c.name }).first();
+      await card(mC[3]).waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      for (const c of [mC[3], mC[4], mC[5]]) await card(c).locator('input[type="checkbox"]').first().check();
+      const bar = p.locator('[data-testid="mobiliser-bulk"]');
+      await bar.locator("select").selectOption(String(mobReal._id));
+      await acted("PATCH", `/api/batches/${mBatch._id}/members`, () => bar.getByRole("button", { name: /Set mobiliser/ }).click());
+      const s3 = await seats();
+      ok("M3 Enrollment: three ticked cards get one mobiliser in one go",
+        [3, 4, 5].every((i) => seatOf(s3, mC[i])?.mobiliser?.name === mobReal.name && !seatOf(s3, mC[i])?.no_mobiliser),
+        JSON.stringify([3, 4, 5].map((i) => seatOf(s3, mC[i])?.mobiliser?.name ?? (seatOf(s3, mC[i])?.no_mobiliser ? "none" : "unset"))));
+      // One card on its own: back to "came on their own".
+      await acted("PATCH", "/api/members/", () => card(mC[4]).locator('[data-testid="card-mobiliser"]').selectOption("none"));
+      ok("M3 ...and one card can be changed on its own to 'No mobiliser'", seatOf(await seats(), mC[4])?.no_mobiliser === true, JSON.stringify(seatOf(await seats(), mC[4])));
+
+      // M4: Costs - count x rate per mobiliser; the placeholder one cannot be added.
+      await req(admin, "PATCH", `/api/batches/${mBatch._id}/members`, { member_ids: [seatOf(await seats(), mC[5])._id], mobiliser: mobPh._id });
+      await p.goto(`${BASE}/batches/${mBatch._id}?tab=Costs`, { waitUntil: "networkidle" });
+      const realLine = p.locator(`[data-mobilisation-for="${mobReal._id}"]`);
+      const phLine = p.locator(`[data-mobilisation-for="${mobPh._id}"]`);
+      await realLine.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      // Ramesh: seats 0,1,2,3 (seat 4 is 'none', seat 5 is the placeholder) = 4 x 500.
+      const realTxt = await realLine.innerText().catch(() => "");
+      ok("M4 Costs: Ramesh's line reads 4 candidates x ₹500 = ₹2,000", /4 candidates/.test(realTxt) && realTxt.includes("₹500") && realTxt.includes("₹2,000"), realTxt);
+      const phTxt = await phLine.innerText().catch(() => "");
+      ok("M4 ...the placeholder-rate mobiliser's line says the rate is not confirmed, and its Add is disabled",
+        /Rate not confirmed/.test(phTxt) && (await phLine.getByRole("button").first().isDisabled().catch(() => false)), phTxt);
+      await realLine.getByRole("button", { name: /Add as cost entry/ }).click();
+      const amount = await p.locator('label:has-text("Amount") input, input[type="number"]').first().inputValue().catch(() => "");
+      const noteBox = await p.locator("textarea, input").evaluateAll((els) => els.map((e) => e.value).find((v) => /\[mob:/.test(v)) ?? "").catch(() => "");
+      const otherName = await p.locator("input").evaluateAll((els, n) => els.some((e) => e.value === n), mobReal.name).catch(() => false);
+      const catVal = await p.locator("select").evaluateAll((els, h) => els.some((e) => e.value === h), String(head._id)).catch(() => false);
+      ok("M4 ...'Add as cost entry' fills the form: the Mobilisation head, ₹2000, a note tagged with the mobiliser, Spent by = Ramesh",
+        catVal && amount === "2000" && noteBox.includes(String(mobReal._id)) && otherName, JSON.stringify({ catVal, amount, noteBox, otherName }));
+      // Dropping one of Ramesh's students lowers the count.
+      await req(admin, "POST", `/api/members/${seatOf(await seats(), mC[0])._id}/drop`, { left_on: today, drop_reason: "zzbox mob pin" });
+      await p.reload({ waitUntil: "networkidle" });
+      await realLine.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+      ok("M4 ...a dropped student is not counted (3 candidates x ₹500 = ₹1,500)", /3 candidates/.test(await realLine.innerText().catch(() => "")) && (await realLine.innerText().catch(() => "")).includes("₹1,500"), await realLine.innerText().catch(() => ""));
+      await A.context.close();
+    });
+  }
 } catch (e) {
   ok("the suite ran without a crash", false, String(e?.stack ?? e).slice(0, 500));
 } finally {
@@ -1345,10 +1476,21 @@ try {
     await rawApprovals.deleteMany({ _id: { $in: [...created.requests.map((i) => new ObjectId(i)), ...created.seeded] } });
     await db.collection("costcategories").deleteMany({ name: { $regex: `^zzbox ${stamp} ` } });
     await rawUsers.deleteMany({ _id: { $in: created.users.map((i) => new ObjectId(i)) } });
+    // M (mobilisers): every row the block made carries the zzbox stamp in its name, or hangs off its batch / head.
+    if (created.mob) {
+      const rx = { $regex: `^zzbox ${stamp} ` };
+      if (created.mob.batch) {
+        await db.collection("batchmembers").deleteMany({ batch: new ObjectId(created.mob.batch) });
+        await db.collection("batches").deleteOne({ _id: new ObjectId(created.mob.batch) });
+      }
+      if (created.mob.head) await rawApprovals.deleteMany({ entity_id: new ObjectId(created.mob.head) });
+      for (const coll of ["mobilisers", "candidates", "programs", "locations"]) await db.collection(coll).deleteMany({ name: rx });
+    }
     const left = (await rawCosts.countDocuments({ note: { $regex: `^zzbox ${stamp} ` } })) + (await rawApprovals.countDocuments({ _id: { $in: [...created.requests.map((i) => new ObjectId(i)), ...created.seeded] } }))
       + (await rawApprovals.countDocuments({ summary: { $regex: `^zzbox ${stamp} (seed|wseed)` } }))
       + (await db.collection("costcategories").countDocuments({ name: { $regex: `^zzbox ${stamp} ` } }))
-      + (await rawUsers.countDocuments({ _id: { $in: created.users.map((i) => new ObjectId(i)) } }));
+      + (await rawUsers.countDocuments({ _id: { $in: created.users.map((i) => new ObjectId(i)) } }))
+      + (await db.collection("mobilisers").countDocuments({ name: { $regex: `^zzbox ${stamp} ` } }));
     ok("cleanup read back: every fixture this suite made is gone", left === 0, `left=${left}`);
   } catch (e) { console.log("cleanup note: " + String(e?.message ?? e).slice(0, 200)); }
   await client.close();

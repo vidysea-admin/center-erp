@@ -17,7 +17,7 @@ export async function rosterCandidateFields(user: Parameters<typeof hasEditLevel
   return (await hasEditLevel(user, "candidates.manage")) ? null : ROSTER_CANDIDATE_FIELDS;
 }
 import { Batch, BatchMember, Candidate, DailyLog } from "@/models";
-import { assertBatchInScope, assertBatchJoinable, assertCandidateJoinScope, assignCandidateToBatch, assessmentHoursBar, awaitingMatchFor, matchedGovtRowsByMember, memberAttendedHours, slotHoursPerDay } from "@/lib/rules";
+import { assertBatchInScope, assertBatchJoinable, assertCandidateJoinScope, assignCandidateToBatch, assessmentHoursBar, awaitingMatchFor, matchedGovtRowsByMember, memberAttendedHours, resolveMobiliserPick, setMobilisation, slotHoursPerDay } from "@/lib/rules";
 import { nameKey, unresolvedPortalRowsByName } from "@/lib/govt-attendance";
 import { getDefaults } from "@/lib/defaults";
 
@@ -50,7 +50,9 @@ export const GET = apiHandler(async (_req: NextRequest, ctx: { params: Promise<{
   // with the exact function the drawer's own gate uses, and give everyone else the five fields the
   // roster actually renders. A Trainer's screen is byte-identical to what it was before -222.
   const candFields = await rosterCandidateFields(user);
-  const q = BatchMember.find({ batch: id }).sort({ joined_on: 1 });
+  // #7/#8/#9: the mobiliser's NAME rides the roster; the rate never does (it is money - Costs reads it off the
+  // masked list, Admin, Master Lists).
+  const q = BatchMember.find({ batch: id }).sort({ joined_on: 1 }).populate("mobiliser", "name");
   const items = await (candFields === null
     ? q.populate("candidate")
     : q.populate("candidate", candFields)
@@ -135,9 +137,30 @@ export const POST = apiHandler(async (req: NextRequest, ctx: { params: Promise<{
   // centre adoption and their audit rows are assignCandidateToBatch (rules.ts) - one body for this door,
   // the bulk-assign door and the importer. The 2026-08-13 centre/role rulings, the -124 walk-in
   // exemption and QA-892's `undefined` join-date default all live there now, with their comments.
+  // #7/#8/#9: the optional mobiliser pick, checked before anyone joins ("" = left blank = Not set).
+  const mobilisation = await resolveMobiliserPick(batch, body.mobiliser === "" ? undefined : body.mobiliser);
   const joined = await assignCandidateToBatch({
-    batch, candidate: cand, joinedOn: body.joined_on ? new Date(body.joined_on) : undefined, actorId: user.id,
+    batch, candidate: cand, joinedOn: body.joined_on ? new Date(body.joined_on) : undefined, actorId: user.id, mobilisation,
   });
   const m = joined.member;
   return NextResponse.json({ item: m, warning: (m as any).warning }, { status: 201 });
+});
+
+// PATCH { member_ids: [], mobiliser } - #7/#8/#9 (Umesh, 8 Dec): "multi select karke ek hi baar me mobiliser".
+// One pick for every ticked seat of THIS batch, in one call: a mobiliser id, "none" (came on their own), or
+// null (back to Not set). Same right as every other door onto this roster.
+export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<{ id: string }> }) => {
+  await dbConnect();
+  const user = await requireUser();
+  requireEdit(user);
+  await requirePerm(user, "candidates.assign");
+  const { id } = await ctx.params;
+  await assertBatchInScope(user, id); // Rule 38
+  const batch = await Batch.findById(id).select("location").lean<any>();
+  if (!batch) throw new HttpError(404, "Batch not found");
+  const body = await readJson(req);
+  if (body.mobiliser === undefined) throw new HttpError(400, "Pick a mobiliser, No mobiliser, or Clear.");
+  const pick = await resolveMobiliserPick(batch, body.mobiliser);
+  const res = await setMobilisation(id, body.member_ids, pick!, user.id);
+  return NextResponse.json(res);
 });

@@ -1007,6 +1007,13 @@ const BatchMemberSchema = new Schema({
   issue: { type: String, enum: [...ENROLLMENT_ISSUE, null], default: null },
   issue_note: String,
   source: { type: String, enum: MEMBER_SOURCE, required: true, default: "Manual" },
+  // #7/#8/#9 (Umesh, 8 Dec): who brought this student in. Three states, and the two fields are never both
+  // set (rules.ts setMobilisation is the only writer): a Mobiliser from the Admin list; `no_mobiliser`
+  // = "came on their own", shown "No mobilisation"; neither = "Not set", which is every seat written
+  // before this field existed. Nothing is migrated. NOT the same thing as `source` above (Manual or
+  // Automation: how the row was typed in) nor Candidate.source (old free text from uploads).
+  mobiliser: { type: Schema.Types.ObjectId, ref: "Mobiliser", default: null },
+  no_mobiliser: { type: Boolean, default: false },
 }, { timestamps: true });
 BatchMemberSchema.index({ batch: 1, candidate: 1 }, { unique: true });
 // Rule 20 support: one active membership per candidate (partial unique on HOLDS_PERSON). The name is
@@ -2101,6 +2108,21 @@ const JobRoleSchema = new Schema({
   active: { type: Boolean, default: true },
 }, { timestamps: true });
 export const Scheme = models.Scheme || model("Scheme", SchemeSchema);
+// #7/#8/#9 (Umesh, 8 Dec): the people who bring students to a centre, and what each is paid per student.
+// Admin keeps the list (Admin, Master Lists). `rate` is money, so the list read masks it for anyone without
+// finance.view, like the cost-head budget. Until Umesh has the real rates, a blank rate saves
+// MOBILISER_PLACEHOLDER_RATE with `rate_confirmed: false`; the batch Costs suggestion refuses to post
+// money off a rate that is not confirmed.
+export const MOBILISER_PLACEHOLDER_RATE = 100;
+const MobiliserSchema = new Schema({
+  name: { type: String, required: true, unique: true },
+  phone: String,
+  locations: [{ type: Schema.Types.ObjectId, ref: "Location" }],
+  rate: { type: Number, min: 0 },
+  rate_confirmed: { type: Boolean, default: false },
+  active: { type: Boolean, default: true },
+}, { timestamps: true });
+export const Mobiliser = models.Mobiliser || model("Mobiliser", MobiliserSchema);
 export const JobRole = models.JobRole || model("JobRole", JobRoleSchema);
 export const CandidateDocument = models.CandidateDocument || model("CandidateDocument", CandidateDocumentSchema);
 export const BatchDocument = models.BatchDocument || model("BatchDocument", BatchDocumentSchema);

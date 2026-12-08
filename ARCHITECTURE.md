@@ -147,7 +147,7 @@ StoredFile, ApprovalRule, ApprovalRequest, AuditLog, Scheme, JobRole, CandidateD
 | Path | Lines | Notes |
 |---|---|---|
 | `page.tsx` | 343 | Home / Action Center. **Structure pinned by `scripts/check-home-structure.mjs`** |
-| `batches/[id]/page.tsx` | **2,988** | The monster. Tab components: `Overview`(128) `EditDetails`(525) `Roster`(663) `Enrollment`(917) `AttendanceTab`(1001) `DailyExecution`(1266) `ClosureTab`(1844) `CandidateResults`(2109) `FeedbackTab`(2762) `CostsTab`(2831) |
+| `batches/[id]/page.tsx` | **6,459** | The monster. Tab components: `Overview`(249) `EditDetails`(1206) `Roster`(1417) `Enrollment`(1983) `AttendanceTab`(2526) `DailyExecution`(3198) `ClosureTab`(3870) `CandidateResults`(4758) `FeedbackTab`(6030) `CostsTab`(6105) |
 | `batches/page.tsx` | ~830 | List + create drawer + CSV import + **`PlanningTable`** (the Planning tab, QA-399) + the **"Plan a batch" drawer** (QA-501: it takes centre + job role and renders `earliest_possible_start`) |
 | `finance/page.tsx` | ~280 | QA-1830. Manish sir's dashboard: one URL-borne filter object applied server-side to every table and to the .xlsx. Gated on `finance.view`, which `NO_ADMIN_BYPASS` keeps closed to an ungranted Admin. Deliberately NOT a tab on `/costs` — Operations posts costs there and must never read totals here. |
 | `reports/page.tsx` | ~200 | Karunn sir's five-column report (QA-398). ONE table, `Approved` is a COLUMN — both readings sit together, decided by Umesh 2026-08-21 |
@@ -614,6 +614,24 @@ branch (`locations/[id]`, `locations/[id]/rooms`, `locations/[id]/targets`): ide
 `location.edit` request that always reaches Admin for a Center Manager (no dependence on the rule switch); (c) a scope change
 applies immediately because `authz.requireUser` already re-reads role and `location_scope` from the User row (5 s cache, dropped
 on every users PATCH) - no new mechanism was needed, `[CM7]` pins it.
+
+### 3.0j "Who brought this student in?" - the Mobiliser list, one pick per seat (#7/#8/#9, Umesh 8 Dec, -364)
+
+`Mobiliser` (models/index.ts) is an Admin master list: name, phone, `locations[]`, `rate` per candidate,
+`rate_confirmed`, `active`. A blank rate saves `MOBILISER_PLACEHOLDER_RATE` with `rate_confirmed:false`; the
+rate is money and is masked without finance.view (`maskMobiliserRate`, master-lists route). Each `BatchMember`
+holds one of three states: `mobiliser` (an id), `no_mobiliser:true` ("No mobilisation"), or neither ("Not set").
+
+| Concern | The one place |
+|---|---|
+| Is this pick allowed for this batch (active, serves its centre)? | `resolveMobiliserPick` (lib/rules.ts) |
+| Write the pick to seats (single or bulk, all-or-nothing, audited) | `setMobilisation` (lib/rules.ts) |
+| Pick at join | `addMemberChecked` / `assignCandidateToBatch` `mobilisation` arg - every door: roster POST, candidates assign, candidates import |
+| The dropdown and the label | `MobiliserPicker`, `useCentreMobilisers`, `mobilisationLabel` (components/ui.tsx) |
+| Count x rate cost suggestion | `CostsTab` `mobLines` (batches/[id]/page.tsx); note tag `[mob:<id>]` hides a line once its cost exists |
+
+Not the same concept: `Candidate.source` (free text, older, filled from a sheet's "mobiliser" column) and
+`BatchMember.source` (how the seat was created). Both are kept as they are; neither feeds the list above.
 
 ### 3.0i "Is this a valid new cost entry?" — one check, two doors (-352, Umesh 12 Nov: Edit beside Withdraw)
 

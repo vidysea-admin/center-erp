@@ -3,7 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireRole, HttpError, readJson } from "@/lib/authz";
 import { hasPermission, FINANCE_VIEW, maskCostCategoryMoneyList, requireFinance, COST_CATEGORY_MONEY_FIELDS, COST_CATEGORY_PREAPPROVAL_FIELDS } from "@/lib/permissions";
 import type { SessionUser } from "@/auth";
-import { ApprovalRequest, CostCategory, DropReason, FailureReason, JobRole, Scheme, SCHEME } from "@/models";
+import { ApprovalRequest, CostCategory, DropReason, FailureReason, JobRole, Location, Mobiliser, MOBILISER_PLACEHOLDER_RATE, Scheme, SCHEME } from "@/models";
 import { requireHeadApproval } from "@/lib/approvals";
 import { Types } from "mongoose";
 
@@ -12,21 +12,24 @@ const LISTS: Record<string, any> = {
   // QA-118/119 (15/08): job roles and schemes become editable masters. The scheme rows
   // carry hours + money (Manish's data lands here; structure unblocks QA-093).
   "job-roles": JobRole, "schemes": Scheme,
+  // #7/#8/#9 (Umesh, 8 Dec): who brings students in, by centre, at a rate per student.
+  "mobilisers": Mobiliser,
 };
 // Per-list extra writable fields on top of name/active — everything else is dropped.
 const EXTRA_FIELDS: Record<string, string[]> = {
   "schemes": ["code", "total_hours", "min_required_hours", "amount_received"],
   "job-roles": ["code"],
+  "mobilisers": ["phone", "rate", "locations"],
   // QA-1828 (CEO): head → subhead → description, with the pre-approval rule on the head.
   "cost-categories": ["code", "parent", "description", "head_type", "budget", "pre_approved", "pre_approved_amount", "pre_approved_basis", "pre_approved_unit", "pre_approved_min_billable"],
 };
 // Which of those extras are NOT numbers. Everything else in EXTRA_FIELDS is coerced with Number()
 // and refused if it is not finite — the original code special-cased the single field named "code",
 // which stopped being enough the moment a list had a parent id, a description and a boolean.
-const TEXT_FIELDS = new Set(["code", "parent", "description", "head_type", "pre_approved_basis", "pre_approved_unit"]);
+const TEXT_FIELDS = new Set(["code", "parent", "description", "head_type", "pre_approved_basis", "pre_approved_unit", "phone"]);
 const BOOL_FIELDS = new Set(["pre_approved"]);
 
-export const GET = apiHandler(async (_req: NextRequest, ctx: { params: Promise<{ list: string }> }) => {
+export const GET = apiHandler(async (req: NextRequest, ctx: { params: Promise<{ list: string }> }) => {
   await dbConnect();
   const user = await requireUser();
   const { list } = await ctx.params;
@@ -38,7 +41,11 @@ export const GET = apiHandler(async (_req: NextRequest, ctx: { params: Promise<{
   if (list === "schemes" && user.role === "Admin" && (await Scheme.countDocuments({})) === 0) {
     await Scheme.insertMany(SCHEME.map((name) => ({ name, active: true }))).catch(() => {});
   }
-  let items = await Model.find({}).sort({ name: 1 }).lean();
+  // #7/#8/#9: `?location=` is the enrolment dropdown's read - only the ACTIVE mobilisers who serve that
+  // centre. The plain read (Admin, Master Lists) lists every row, inactive and other centres included.
+  const forLocation = list === "mobilisers" ? String(req.nextUrl.searchParams.get("location") ?? "") : "";
+  if (forLocation && !Types.ObjectId.isValid(forLocation)) throw new HttpError(400, "That centre id is not valid.");
+  let items = await Model.find(forLocation ? { active: { $ne: false }, locations: new Types.ObjectId(forLocation) } : {}).sort({ name: 1 }).lean();
   // QA-131 (S1, checker 15/08): amount_received is the per-scheme money the client pays —
   // the one field the CEO called admin-only — and this route was handing it to every
   // signed-in role, trainers included. Hours stay readable; the money leaves the payload
@@ -54,6 +61,10 @@ export const GET = apiHandler(async (_req: NextRequest, ctx: { params: Promise<{
   //
   // NOT `user.role !== "Admin"` like the scheme line above it: the CEO's rule is that Admin is
   // precisely the role this must not open for (`NO_ADMIN_BYPASS`), so the test is the GRANT.
+  // The rate is what a mobiliser is paid per student: cost information, so it leaves the payload for
+  // anyone without finance.view. The names travel, because every enrolment door offers them. (Kept above
+  // the cost-categories branch: check-user-copy pins that branch and its return as one shape.)
+  if (list === "mobilisers") items = maskMobiliserRate(items as any[], await hasPermission(user, FINANCE_VIEW));
   if (list === "cost-categories") {
     items = maskCostCategoryMoneyList(items as any[], await hasPermission(user, FINANCE_VIEW));
   }
@@ -81,9 +92,20 @@ export const POST = apiHandler(async (req: NextRequest, ctx: { params: Promise<{
   await assertMayWriteCategoryMoney(user, list, body);
   const extras = await coerceExtras(list, body);
   if (list === "cost-categories") return createCostHeadAwaitingApproval(user, name, body, extras);
+  // A mobiliser saved with no rate gets the placeholder, marked not confirmed (coerceExtras does the same
+  // for a rate that is sent blank).
+  if (list === "mobilisers" && extras.rate === undefined) Object.assign(extras, { rate: MOBILISER_PLACEHOLDER_RATE, rate_confirmed: false });
   const item = await Model.create({ name, active: body.active ?? true, ...extras });
+  if (list === "mobilisers") return NextResponse.json({ item: maskMobiliserRate([item.toObject()], await hasPermission(user, FINANCE_VIEW))[0] }, { status: 201 });
   return NextResponse.json({ item }, { status: 201 });
 });
+
+// #7/#8/#9: strip a mobiliser's rate (and whether it is confirmed) from a copy, for a reader without
+// finance.view. Same shape as maskCostCategoryMoneyList: strip on a copy, never a projection.
+export function maskMobiliserRate<T extends Record<string, any>>(rows: T[], canSeeMoney: boolean): T[] {
+  if (canSeeMoney) return rows;
+  return rows.map(({ rate: _r, rate_confirmed: _c, ...safe }) => safe as T);
+}
 
 // Umesh, 2026-10-06 ~22:00 ("Admin heads also wait"): a head added on this master list is created
 // NOT approved, exactly like one named on the cost form, and gets the same head-approval request
@@ -113,7 +135,17 @@ async function createCostHeadAwaitingApproval(user: SessionUser, name: string, b
 // coherently set a figure you may not read back. The rest of the row (name, code, parent,
 // description, head type, the pre-approved FLAG) stays writable by any Admin, because that is
 // structure and the CEO's rule is about money.
-export async function assertMayWriteCategoryMoney(user: SessionUser, list: string, body: Record<string, any>) {
+export async function assertMayWriteCategoryMoney(user: SessionUser, list: string, body: Record<string, any>, existing = false) {
+  // #7/#8/#9: a mobiliser's rate is money in the same sense - set only by someone who may read it back. A
+  // blank rate on a NEW mobiliser (the placeholder) is not a figure anyone chose, so any Admin may leave it
+  // blank. On an EXISTING one a blank is a write to money too: it would wipe a confirmed rate back to the
+  // placeholder, done by someone who cannot even see the figure (review of -364).
+  if (list === "mobilisers") {
+    const sent = body.rate !== undefined;
+    const blank = body.rate === null || body.rate === "";
+    if (sent && (existing || !blank)) await requireFinance(user, "view");
+    return;
+  }
   if (list !== "cost-categories") return;
   const touchingPreapproval = COST_CATEGORY_PREAPPROVAL_FIELDS.some((f) => body[f] !== undefined);
   if (touchingPreapproval) {
@@ -135,7 +167,8 @@ export async function coerceExtras(list: string, body: Record<string, any>): Pro
     // An explicitly cleared field must be able to become empty again — a head that stops being
     // pre-approved, a budget that is withdrawn. `undefined` means "not sent"; "" and null mean
     // "cleared", and only the first is skipped.
-    if (body[f] === null || body[f] === "") { extras[f] = f === "parent" ? null : undefined; continue; }
+    if (body[f] === null || body[f] === "") { extras[f] = f === "parent" ? null : f === "locations" ? [] : undefined; continue; }
+    if (f === "locations") { extras[f] = await mobiliserCentres(body[f]); continue; }
     if (BOOL_FIELDS.has(f)) { extras[f] = body[f] === true || body[f] === "true"; continue; }
     if (TEXT_FIELDS.has(f)) { extras[f] = String(body[f]).trim(); continue; }
     extras[f] = Number(body[f]);
@@ -147,6 +180,12 @@ export async function coerceExtras(list: string, body: Record<string, any>): Pro
     // money figure on a master is non-negative, exactly as `total_hours`, `min_required_hours` and
     // `amount_received` already are in the same family.
     if ((extras[f] as number) < 0) throw new HttpError(400, `${f} must be a non-negative number`);
+  }
+  // #7/#8/#9: a rate sent blank is the placeholder, not confirmed; a figure typed in is confirmed.
+  if (list === "mobilisers" && body.rate !== undefined) {
+    Object.assign(extras, extras.rate === undefined
+      ? { rate: MOBILISER_PLACEHOLDER_RATE, rate_confirmed: false }
+      : { rate_confirmed: true });
   }
   // QA-1828: TWO LEVELS, and the API is where that is true rather than the form. A subhead of a
   // subhead is a taxonomy nobody asked for and a report nobody can read; a category that is its own
@@ -167,4 +206,15 @@ export async function coerceExtras(list: string, body: Record<string, any>): Pro
     }
   }
   return extras;
+}
+
+// #7/#8/#9: the centres a mobiliser serves - every id must be a real centre, or the enrolment dropdown
+// would offer them nowhere and nobody would know why.
+async function mobiliserCentres(raw: unknown): Promise<Types.ObjectId[]> {
+  const list = (Array.isArray(raw) ? raw : [raw]).map((v) => String(v ?? "").trim()).filter(Boolean);
+  if (list.some((v) => !Types.ObjectId.isValid(v))) throw new HttpError(400, "One of the centres picked for this mobiliser is not a valid centre.");
+  const ids = [...new Set(list)].map((v) => new Types.ObjectId(v));
+  const found = await Location.countDocuments({ _id: { $in: ids } });
+  if (found !== ids.length) throw new HttpError(400, "One of the centres picked for this mobiliser does not exist.");
+  return ids;
 }

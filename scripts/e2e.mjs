@@ -6751,5 +6751,147 @@ ok(`-111: no API error in this run carries a Rule/DEC/QA code (${codeLeaks.lengt
   await hxMc.close();
 }
 
+// ===== Mobiliser (#7/#8/#9, Umesh 8 Dec): who brought each candidate in =====
+// A mobiliser is an Admin-kept list (name, phone, centres, rate). Each roster seat records a mobiliser,
+// "No mobiliser" (came on their own) or nothing yet. Every staff enrolment door takes the pick, and a
+// tick-many bulk door sets it for several seats in one call. A blank rate is a placeholder (100, not
+// confirmed) so the flow works before the real rates arrive.
+{
+  const opsCk = await loginAs("ops@vidysea.com", "CiOnly@123");
+  const trCk = await loginAs("trainer.jpr03@vidysea.com", "CiOnly@123");
+  const asU = async (ck, fn) => { const saved = cookie; cookie = ck; try { return await fn(); } finally { cookie = saved; } };
+  const idOf = (v) => String(v?._id ?? v ?? "");
+  const mbLoc2 = (await req("POST", "/api/locations", { code: "MB" + stamp, name: "Mob Other " + stamp, approval_status: "Approved" }, 201)).data.item;
+
+  // --- the list: Admin-only writes, placeholder rate, centre filter, money masked ---
+  await asU(opsCk, () => req("POST", "/api/master-lists/mobilisers", { name: "Ops Mob " + stamp, locations: [loc._id] }, 403));
+  const mA = (await req("POST", "/api/master-lists/mobilisers", { name: "Ramesh Mob " + stamp, phone: "9800000001", locations: [loc._id], rate: 500 }, 201)).data.item;
+  ok("mobiliser: a rate typed in is stored and marked confirmed", mA?.rate === 500 && mA?.rate_confirmed === true && mA?.phone === "9800000001", JSON.stringify(mA));
+  ok("mobiliser: centres are stored as a list", Array.isArray(mA?.locations) && mA.locations.map(idOf).includes(String(loc._id)), JSON.stringify(mA?.locations));
+  const mP = (await req("POST", "/api/master-lists/mobilisers", { name: "Placeholder Mob " + stamp, locations: [loc._id], rate: "" }, 201)).data.item;
+  ok("mobiliser: a blank rate saves the placeholder 100, marked NOT confirmed", mP?.rate === 100 && mP?.rate_confirmed === false, JSON.stringify(mP));
+  const mX = (await req("POST", "/api/master-lists/mobilisers", { name: "Other Centre Mob " + stamp, locations: [mbLoc2._id], rate: 300 }, 201)).data.item;
+  const mI = (await req("POST", "/api/master-lists/mobilisers", { name: "Inactive Mob " + stamp, locations: [loc._id], rate: 300, active: false }, 201)).data.item;
+  await req("POST", "/api/master-lists/mobilisers", { name: "ramesh MOB " + stamp, locations: [loc._id] }, 409);
+  await req("POST", "/api/master-lists/mobilisers", { name: "Bad Centre Mob " + stamp, locations: ["not-an-id"] }, 400);
+  await req("POST", "/api/master-lists/mobilisers", { name: "Neg Rate Mob " + stamp, locations: [loc._id], rate: -5 }, 400);
+  const forLoc = ((await req("GET", `/api/master-lists/mobilisers?location=${loc._id}`)).data.items ?? []).map((x) => x.name);
+  ok("mobiliser: ?location= lists only that centre's ACTIVE mobilisers", forLoc.includes(mA.name) && forLoc.includes(mP.name) && !forLoc.includes(mX.name) && !forLoc.includes(mI.name), JSON.stringify(forLoc));
+  const allNames = ((await req("GET", "/api/master-lists/mobilisers")).data.items ?? []).map((x) => x.name);
+  ok("mobiliser: the plain list (Admin screen) still shows inactive and other-centre rows", allNames.includes(mI.name) && allNames.includes(mX.name), JSON.stringify(allNames));
+  const opsView = (await asU(opsCk, () => req("GET", `/api/master-lists/mobilisers?location=${loc._id}`, undefined, 200))).data.items ?? [];
+  const opsA = opsView.find((x) => x.name === mA.name);
+  ok("mobiliser: a user without finance.view sees the name but not the rate", !!opsA && opsA.rate === undefined && opsA.rate_confirmed === undefined, JSON.stringify(opsA));
+  const edP = (await req("PATCH", `/api/master-lists/mobilisers/${mP._id}`, { rate: 450, phone: "9800000002" }, 200)).data.item;
+  ok("mobiliser: editing in a real rate confirms it", edP?.rate === 450 && edP?.rate_confirmed === true && edP?.phone === "9800000002", JSON.stringify(edP));
+  const edP2 = (await req("PATCH", `/api/master-lists/mobilisers/${mP._id}`, { rate: "" }, 200)).data.item;
+  ok("mobiliser: clearing the rate puts the placeholder back, not confirmed", edP2?.rate === 100 && edP2?.rate_confirmed === false, JSON.stringify(edP2));
+  // Review (-364): a blank rate on an EXISTING mobiliser is a write to money too - it would wipe a confirmed
+  // rate back to the placeholder. An Admin without finance.view may create with a blank rate, never blank one.
+  {
+    const nfEmail = `nofin.admin.${stamp}@vidysea.com`;
+    const nfPw = "Test@" + "12345";
+    const nf = (await req("POST", "/api/users", { name: "NoFin Admin " + stamp, email: nfEmail, password: nfPw, role: "Admin" }, 201)).data.item;
+    await req("PATCH", `/api/users/${nf._id}`, { revoked_permissions: ["finance.view"] }, 200);
+    const nfCk = await loginAs(nfEmail, nfPw);
+    const blankIt = await asU(nfCk, () => req("PATCH", `/api/master-lists/mobilisers/${mA._id}`, { rate: "" }));
+    const nullIt = await asU(nfCk, () => req("PATCH", `/api/master-lists/mobilisers/${mA._id}`, { rate: null }));
+    const after = (await req("GET", "/api/master-lists/mobilisers")).data.items.find((x) => idOf(x) === idOf(mA));
+    ok("mobiliser: an Admin WITHOUT finance.view cannot blank a confirmed rate back to the placeholder",
+      blankIt.status === 403 && nullIt.status === 403 && after?.rate === 500 && after?.rate_confirmed === true, JSON.stringify({ s: [blankIt.status, nullIt.status], after }));
+    const nfNew = await asU(nfCk, () => req("POST", "/api/master-lists/mobilisers", { name: "NoFin Mob " + stamp, locations: [loc._id], rate: "" }));
+    ok("mobiliser: ...but may still create one with the rate left blank (the placeholder)", nfNew.status === 201, JSON.stringify(nfNew.data).slice(0, 160));
+    const nfNamed = await asU(nfCk, () => req("PATCH", `/api/master-lists/mobilisers/${idOf(nfNew.data.item)}`, { phone: "9800000009" }));
+    ok("mobiliser: ...and edit a mobiliser's other fields without touching the rate", nfNamed.status === 200, JSON.stringify(nfNamed.data).slice(0, 160));
+  }
+  await asU(opsCk, () => req("PATCH", `/api/master-lists/mobilisers/${mP._id}`, { rate: 1 }, 403));
+
+  // --- enrolment doors carry the pick ---
+  const mbBatch = (await req("POST", "/api/batches", { location: loc._id, program: prog._id, planned_start: today, target_size: 20 }, 201)).data.item;
+  const mbC = [];
+  for (let i = 0; i < 8; i++) {
+    mbC.push((await req("POST", "/api/candidates", { name: `Mob Cand ${i} ${stamp}`, phone: `6${i}2${stamp}4`, location: loc._id, program: prog._id }, 201)).data.item);
+  }
+  const memOf = async () => (await req("GET", `/api/batches/${mbBatch._id}/members`)).data.items ?? [];
+  const seat = (items, cand) => items.find((m) => idOf(m.candidate) === String(cand._id));
+  const r0 = await req("POST", `/api/batches/${mbBatch._id}/members`, { candidate: mbC[0]._id, mobiliser: mA._id }, 201);
+  await req("POST", `/api/batches/${mbBatch._id}/members`, { candidate: mbC[1]._id, mobiliser: "none" }, 201);
+  await req("POST", `/api/batches/${mbBatch._id}/members`, { candidate: mbC[2]._id }, 201);
+  const badX = await req("POST", `/api/batches/${mbBatch._id}/members`, { candidate: mbC[3]._id, mobiliser: mX._id }, 400);
+  ok("mobiliser: a mobiliser of another centre is refused with a sentence naming the centre rule", /centre/i.test(String(badX.data.error)), String(badX.data.error));
+  await req("POST", `/api/batches/${mbBatch._id}/members`, { candidate: mbC[3]._id, mobiliser: mI._id }, 400);
+  await req("POST", `/api/batches/${mbBatch._id}/members`, { candidate: mbC[3]._id, mobiliser: "507f1f77bcf86cd799439011" }, 400);
+  let items = await memOf();
+  ok("mobiliser: the refused adds put nobody on the roster", !seat(items, mbC[3]), JSON.stringify(items.map((m) => m.candidate?.name)));
+  ok("mobiliser: enrolled with a mobiliser -> the seat names them", seat(items, mbC[0])?.mobiliser?.name === mA.name && !seat(items, mbC[0])?.no_mobiliser, JSON.stringify(seat(items, mbC[0])?.mobiliser));
+  ok("mobiliser: the roster read carries the name only, never the rate", seat(items, mbC[0])?.mobiliser?.rate === undefined, JSON.stringify(seat(items, mbC[0])?.mobiliser));
+  ok("mobiliser: enrolled as 'none' -> No mobiliser, no name", seat(items, mbC[1])?.no_mobiliser === true && !seat(items, mbC[1])?.mobiliser, JSON.stringify(seat(items, mbC[1])));
+  ok("mobiliser: enrolled with nothing -> Not set", !seat(items, mbC[2])?.no_mobiliser && !seat(items, mbC[2])?.mobiliser, JSON.stringify(seat(items, mbC[2])));
+  ok("mobiliser: the add reply itself carries the pick", idOf(r0.data.item?.mobiliser) === String(mA._id), JSON.stringify(r0.data.item?.mobiliser));
+
+  // Candidates page bulk assign: one pick for every ticked candidate.
+  const asg = await req("POST", "/api/candidates/assign", { batch: mbBatch._id, candidate_ids: [mbC[3]._id, mbC[4]._id], mobiliser: mP._id }, 200);
+  items = await memOf();
+  ok("mobiliser: bulk assign stores the pick on every candidate", seat(items, mbC[3])?.mobiliser?.name === mP.name && seat(items, mbC[4])?.mobiliser?.name === mP.name, JSON.stringify(asg.data).slice(0, 300));
+  const asgBad = await req("POST", "/api/candidates/assign", { batch: mbBatch._id, candidate_ids: [mbC[5]._id], mobiliser: mX._id }, 400);
+  items = await memOf();
+  ok("mobiliser: bulk assign with a wrong-centre mobiliser is refused BEFORE anyone joins", !seat(items, mbC[5]), JSON.stringify(asgBad.data).slice(0, 200));
+
+  // --- bulk set on the roster: one call, three states ---
+  const ids = (cs) => cs.map((c) => idOf(seat(items, c)));
+  await asU(trCk, () => req("PATCH", `/api/batches/${mbBatch._id}/members`, { member_ids: ids([mbC[0]]), mobiliser: mA._id }, 403));
+  const bset = await req("PATCH", `/api/batches/${mbBatch._id}/members`, { member_ids: ids([mbC[0], mbC[1], mbC[2]]), mobiliser: mP._id }, 200);
+  items = await memOf();
+  ok("mobiliser: bulk set changes all three ticked seats in one call", [0, 1, 2].every((i) => seat(items, mbC[i])?.mobiliser?.name === mP.name && !seat(items, mbC[i])?.no_mobiliser) && bset.data.updated === 3, JSON.stringify(bset.data));
+  await req("PATCH", `/api/batches/${mbBatch._id}/members`, { member_ids: ids([mbC[1], mbC[2]]), mobiliser: "none" }, 200);
+  items = await memOf();
+  ok("mobiliser: bulk 'none' sets No mobiliser and clears the name", [1, 2].every((i) => seat(items, mbC[i])?.no_mobiliser === true && !seat(items, mbC[i])?.mobiliser), JSON.stringify(seat(items, mbC[1])));
+  await req("PATCH", `/api/batches/${mbBatch._id}/members`, { member_ids: ids([mbC[2]]), mobiliser: null }, 200);
+  items = await memOf();
+  ok("mobiliser: bulk clear puts the seat back to Not set", !seat(items, mbC[2])?.no_mobiliser && !seat(items, mbC[2])?.mobiliser, JSON.stringify(seat(items, mbC[2])));
+  await req("PATCH", `/api/batches/${mbBatch._id}/members`, { member_ids: ids([mbC[0]]), mobiliser: mX._id }, 400);
+  const otherSeat = (await req("GET", `/api/batches/${batch._id}/members`)).data.items?.[0];
+  await req("PATCH", `/api/batches/${mbBatch._id}/members`, { member_ids: [...ids([mbC[0]]), idOf(otherSeat)], mobiliser: mA._id }, 400);
+  items = await memOf();
+  ok("mobiliser: a bulk call naming a seat of ANOTHER batch changes nothing at all", seat(items, mbC[0])?.mobiliser?.name === mP.name, JSON.stringify(seat(items, mbC[0])?.mobiliser));
+  const opsSet = await asU(opsCk, () => req("PATCH", `/api/batches/${mbBatch._id}/members`, { member_ids: ids([mbC[0]]), mobiliser: mA._id }, 200));
+  ok("mobiliser: Operations (holds candidates.assign) may set it", opsSet.data.updated === 1, JSON.stringify(opsSet.data));
+
+  // --- one seat, from its card ---
+  const one = await req("PATCH", `/api/members/${idOf(seat(items, mbC[4]))}`, { mobiliser: "none" }, 200);
+  ok("mobiliser: a single seat can be changed on its own, reply keeps the candidate populated", one.data.item?.no_mobiliser === true && !one.data.item?.mobiliser && !!one.data.item?.candidate?.name, JSON.stringify(one.data.item).slice(0, 200));
+  const one2 = await req("PATCH", `/api/members/${idOf(seat(items, mbC[4]))}`, { mobiliser: mA._id }, 200);
+  ok("mobiliser: ...and back to a name, which the reply carries populated", one2.data.item?.mobiliser?.name === mA.name && one2.data.item?.no_mobiliser === false, JSON.stringify(one2.data.item?.mobiliser));
+  await req("PATCH", `/api/members/${idOf(seat(items, mbC[4]))}`, { mobiliser: mI._id }, 400);
+
+  // --- a dropped seat keeps its pick, and the import door takes one too ---
+  await req("POST", `/api/members/${idOf(seat(items, mbC[3]))}/drop`, { left_on: today, drop_reason: "mobiliser pin: left" }, 200);
+  // Review (-364): a seat that has left is read-only on every door, the enrolment steps' door included.
+  const leftOne = await req("PATCH", `/api/members/${idOf(seat(items, mbC[3]))}`, { mobiliser: "none" });
+  const leftBulk = await req("PATCH", `/api/batches/${mbBatch._id}/members`, { member_ids: [idOf(seat(items, mbC[3])), idOf(seat(items, mbC[0]))], mobiliser: "none" });
+  const afterLeft = (await req("GET", `/api/batches/${mbBatch._id}/members`)).data.items;
+  ok("mobiliser: a seat that has LEFT cannot have its mobiliser changed, singly or in a bulk set (nothing changes)",
+    leftOne.status === 409 && leftBulk.status === 409 && !seat(afterLeft, mbC[3])?.no_mobiliser && !seat(afterLeft, mbC[0])?.no_mobiliser,
+    JSON.stringify({ s: [leftOne.status, leftBulk.status], e: leftBulk.data?.error }));
+  const fdRows = [`Mob Import ${stamp},6${stamp}991`];
+  const fd = new FormData();
+  fd.append("file", new Blob([["Name,Phone", ...fdRows].join("\n")], { type: "text/csv" }), "mob.csv");
+  fd.append("location", String(loc._id)); fd.append("program", String(prog._id));
+  fd.append("mapping", JSON.stringify({ Name: "name", Phone: "phone" }));
+  fd.append("accept_unknown", "1"); fd.append("batch", String(mbBatch._id)); fd.append("mobiliser", String(mA._id)); fd.append("confirm", "1");
+  const impR = await fetch(BASE + "/api/candidates/import", { method: "POST", headers: { cookie }, body: fd });
+  const impD = await impR.json().catch(() => ({}));
+  items = await memOf();
+  const impSeat = items.find((m) => m.candidate?.name === `Mob Import ${stamp}`);
+  ok("mobiliser: an import into this batch stores the file's mobiliser on the new seat", impR.status === 201 && impSeat?.mobiliser?.name === mA.name, `${impR.status} ${JSON.stringify(impD).slice(0, 300)}`);
+  const fd2 = new FormData();
+  fd2.append("file", new Blob([["Name,Phone", `Mob Import Bad ${stamp},6${stamp}992`].join("\n")], { type: "text/csv" }), "mob2.csv");
+  fd2.append("location", String(loc._id)); fd2.append("program", String(prog._id));
+  fd2.append("mapping", JSON.stringify({ Name: "name", Phone: "phone" }));
+  fd2.append("accept_unknown", "1"); fd2.append("batch", String(mbBatch._id)); fd2.append("mobiliser", String(mX._id)); fd2.append("confirm", "1");
+  const impBad = await fetch(BASE + "/api/candidates/import", { method: "POST", headers: { cookie }, body: fd2 });
+  ok("mobiliser: an import naming another centre's mobiliser is refused before anything is written", impBad.status === 400 && !(await memOf()).some((m) => m.candidate?.name === `Mob Import Bad ${stamp}`), String(impBad.status));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

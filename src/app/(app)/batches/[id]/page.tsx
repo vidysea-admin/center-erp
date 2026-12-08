@@ -15,7 +15,7 @@ import { normalizeCan, storedCanIsUnreadable, apaarError, storedApaarIsUnreadabl
 import { activeOnly, fmtDay, hasLeft, hasRecordedResult, isCertificateSettled, isFreeToJoin, showsAfterLeaving } from "@/lib/candidate-journey";
 import { trainerSelectGroups } from "@/lib/trainer-select";
 import { slotGuidelineErrors, slotHoursPerDay } from "@/lib/slot-rules";
-import { BackLink, Btn, Chip, CopyBtn, DataTable, Drawer, ErrorBanner, Field, FilterPills, HealthBanner, NameCell, Notice, Section, ShareLinkPanel, Tabs, inputCls, statusLabel, CostHeadOptions, showNewHeadBox, CostHeadPicker, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable, BillField, BillLinks, SpentByField, useSpenderNames, blankSpentBy, spentByReady } from "@/components/ui";
+import { BackLink, Btn, Chip, CopyBtn, DataTable, Drawer, ErrorBanner, Field, FilterPills, HealthBanner, NameCell, Notice, Section, ShareLinkPanel, Tabs, inputCls, statusLabel, CostHeadOptions, showNewHeadBox, CostHeadPicker, costHeadReady, costHeadPayload, NewCostHeadHint, useOwnCostActions, ownCostActionable, BillField, BillLinks, SpentByField, useSpenderNames, blankSpentBy, spentByReady, MobiliserPicker, mobilisationLabel, useCentreMobilisers, MOBILISER_NONE } from "@/components/ui";
 import { Activity } from "@/components/activity";
 import { usePerms } from "@/components/shell";
 import { CandidateEditDrawer } from "@/components/candidate-edit-drawer";
@@ -1534,9 +1534,12 @@ The certificate status (${res.certificate_status ?? "—"}), number and date sta
   const [joinOn, setJoinOn] = useState<string>(batchBegan);
   useEffect(() => { setJoinOn(batchBegan); }, [batchBegan]);
 
+  // #7/#8/#9: one mobiliser pick for everyone added in this sitting, like the date above. Blank = Not set.
+  const centreMobs = useCentreMobilisers(String(batch?.location?._id ?? batch?.location ?? "") || null);
+  const [poolMob, setPoolMob] = useState("");
   async function add(candidateId: string) {
     try {
-      await api(`/api/batches/${batchId}/members`, { method: "POST", json: { candidate: candidateId, joined_on: joinOn || undefined } });
+      await api(`/api/batches/${batchId}/members`, { method: "POST", json: { candidate: candidateId, joined_on: joinOn || undefined, mobiliser: poolMob || undefined } });
       setFound((f) => f.filter((x) => x._id !== candidateId));
       load(); onChanged();
     }
@@ -1647,6 +1650,11 @@ The certificate status (${res.certificate_status ?? "—"}), number and date sta
             { key: "phone", label: "Phone", render: (r: any) => r.candidate?.phone, mobile: false },
             { key: "joined_on", label: "Joined", render: (r: any) => fmtDate(r.joined_on) },
             { key: "enrollment_status", label: "Enrollment", render: (r: any) => <Chip value={r.enrollment_status} /> },
+            // #7/#8/#9 (Umesh, 8 Dec): who brought them in - a name, "No mobilisation", or "Not set". Set it on the
+            // Enrollment tab (one card, or tick several and "Set mobiliser").
+            { key: "mobiliser", label: "Mobiliser", filterable: true, render: (r: any) => (
+              <span className={`text-xs ${r.mobiliser ? "text-gray-800" : r.no_mobiliser ? "text-gray-600" : "text-gray-400"}`}>{mobilisationLabel(r)}</span>
+            ) },
             {
               // GD-102: running attendance per candidate, from the daily logs.
               key: "attendance", label: "Attendance", render: (r: any) => r.attendance?.days_held
@@ -1740,6 +1748,12 @@ The certificate status (${res.certificate_status ?? "—"}), number and date sta
                 ? <>This batch began on <b>{fmtDate(batch.actual_start)}</b>. Leaving it there puts a late joiner on the roster from the day the batch really ran, so the attendance you already hold for those days can be entered for them.</>
                 : <>This batch has no recorded start yet, so leaving this blank counts them from today. Set it only if they joined earlier.</>}
             </p>
+          </div>
+          <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
+            <Field label="Mobiliser">
+              <MobiliserPicker testId="pool-mobiliser" className={inputCls} mobilisers={centreMobs} value={poolMob} onChange={setPoolMob} blankLabel="Not set (choose later)" />
+            </Field>
+            <p className="mt-1 text-xs text-gray-500">Applied to each student you add below. It can be changed later on the Enrollment tab.</p>
           </div>
           <div className="rounded-lg border border-gray-200 px-3 py-2">
             <Field label="Find by mobile / CAN ID">
@@ -1881,7 +1895,7 @@ function PortalIdChip({ candidate, value, className = "" }: { candidate?: any; v
     title="No portal Candidate ID on record. Certification cannot complete until this is filled in from SIDH.">no portal ID</span>;
 }
 
-function EnrolCard({ m, onUpdate, selected, onSelect, canEdit = true, canEditCandidate = false, onEditCandidate }: any) {
+function EnrolCard({ m, onUpdate, selected, onSelect, canEdit = true, canEditCandidate = false, onEditCandidate, mobilisers = [] }: any) {
   const who = m.candidate?.name || m.candidate?.email || m.candidate?.phone || "(unnamed candidate)";
   // QA-2795: a departed member reaches this card now (see `load`/ENROL_FILTERS' "Dropped" pill
   // above). The server's own door (rules.ts `updateEnrollment`) refuses every write here with a
@@ -1936,6 +1950,17 @@ function EnrolCard({ m, onUpdate, selected, onSelect, canEdit = true, canEditCan
         </select>
         {editable && m.enrollment_status === "Failed" && <Btn small kind="ghost" onClick={() => onUpdate(m, { failed: false, issue: null })}>Clear failure</Btn>}
         <span className="ml-auto text-xs text-gray-400">{m.source}</span>
+      </div>
+      {/* #7/#8/#9: this one candidate's mobiliser. An inactive or other-centre mobiliser already on the seat is
+          kept as an option so the card shows the truth instead of snapping to "not set". */}
+      <div className="flex items-center gap-2 text-sm">
+        <span className="text-xs text-gray-500">Mobiliser</span>
+        {editable ? (
+          <MobiliserPicker testId="card-mobiliser" className="rounded-lg border border-gray-300 px-2 py-1 text-sm"
+            mobilisers={m.mobiliser?._id && !mobilisers.some((x: any) => String(x._id) === String(m.mobiliser._id)) ? [...mobilisers, m.mobiliser] : mobilisers}
+            value={m.mobiliser?._id ? String(m.mobiliser._id) : m.no_mobiliser ? MOBILISER_NONE : ""}
+            onChange={(v) => onUpdate(m, { mobiliser: v || null })} blankLabel="Not set" />
+        ) : <span className="text-xs text-gray-700">{mobilisationLabel(m)}</span>}
       </div>
       {/* Where it cannot act, it must say why rather than render nothing — same rule as the
           Closure tab's identical notice (this file, ~5120). QA-2795's whole complaint was that
@@ -2058,6 +2083,18 @@ function Enrollment({ batchId, batch, error, setError }: any) {
   // departed member except "Dropped" — if that pill is the active one, `shown` is departed-only,
   // and bulk must never target a member the server would 409 on (nor a member who left at all).
   const pending = shown.filter((m) => !hasLeft(m) && m.enrollment_status !== "Completed");
+  // #7/#8/#9 (Umesh, 8 Dec): "multi select karke ek hi baar me mobiliser". One pick for every ticked card, one call;
+  // the server refuses the whole set if any seat is not on this batch, so nothing half-applies.
+  const centreMobs = useCentreMobilisers(String(batch?.location?._id ?? batch?.location ?? "") || null);
+  const [bulkMob, setBulkMob] = useState("");
+  async function setMobiliserForSelected() {
+    try {
+      const r = await api(`/api/batches/${batchId}/members`, { method: "PATCH", json: { member_ids: [...selected], mobiliser: bulkMob === "__clear" ? null : bulkMob } });
+      setBulkMsg(`Mobiliser set for ${r.updated} candidate${r.updated === 1 ? "" : "s"}`);
+      setSelected(new Set()); setBulkMob("");
+      await load();
+    } catch (e: any) { setError(e.message); throw e; }
+  }
   const ENROL_STEP_ORDER = ["reg_done", "kyc_done", "enroll_done", "accept_done"] as const;
   async function bulk(step: string) {
     if (bulkBusy) return false;
@@ -2188,12 +2225,23 @@ function Enrollment({ batchId, batch, error, setError }: any) {
           </button>
         </div>
       )}
+      {canEnrol && shown.some((m) => !hasLeft(m)) && (
+        <div data-testid="mobiliser-bulk" className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs">
+          <span className="font-medium text-gray-800">Mobiliser ({selected.size} selected):</span>
+          <MobiliserPicker mobilisers={centreMobs} value={bulkMob} onChange={setBulkMob} blankLabel="Pick a mobiliser" clearLabel="Clear (back to Not set)" />
+          <Btn small feedback resetKey={`${[...selected].join()}|${bulkMob}`} disabled={!selected.size || !bulkMob} onClick={setMobiliserForSelected}>Set mobiliser</Btn>
+          <button type="button" className="ml-auto text-blue-700 underline" onClick={() => {
+            const all = shown.filter((m) => !hasLeft(m)).map((m) => m._id);
+            setSelected(selected.size === all.length ? new Set() : new Set(all));
+          }}>{selected.size === shown.filter((m) => !hasLeft(m)).length ? "Clear selection" : "Select all shown"}</button>
+        </div>
+      )}
       {/* Desktop: all cards. Mobile: one at a time with prev/next (spec §0 Rule B) */}
       <div className="hidden gap-3 md:grid md:grid-cols-2 xl:grid-cols-3">
-        {shown.map((m) => <EnrolCard key={m._id} m={m} onUpdate={update} selected={selected.has(m._id)} onSelect={toggleSel} canEdit={canEnrol} canEditCandidate={canEditCandidate} onEditCandidate={(c: any, mm: any) => { setEditCandidate(c); setEditMember(mm); }} />)}
+        {shown.map((m) => <EnrolCard key={m._id} m={m} onUpdate={update} selected={selected.has(m._id)} onSelect={toggleSel} canEdit={canEnrol} canEditCandidate={canEditCandidate} mobilisers={centreMobs} onEditCandidate={(c: any, mm: any) => { setEditCandidate(c); setEditMember(mm); }} />)}
       </div>
       <div className="md:hidden">
-        {shown.length > 0 && <EnrolCard m={cur} onUpdate={update} selected={selected.has(cur._id)} onSelect={toggleSel} canEdit={canEnrol} canEditCandidate={canEditCandidate} onEditCandidate={(c: any, mm: any) => { setEditCandidate(c); setEditMember(mm); }} />}
+        {shown.length > 0 && <EnrolCard m={cur} onUpdate={update} selected={selected.has(cur._id)} onSelect={toggleSel} canEdit={canEnrol} canEditCandidate={canEditCandidate} mobilisers={centreMobs} onEditCandidate={(c: any, mm: any) => { setEditCandidate(c); setEditMember(mm); }} />}
         {shown.length > 0 && <div className="mt-3 flex items-center justify-between">
           <Btn kind="ghost" onClick={() => setIdx((i) => Math.max(0, i - 1))} disabled={idx === 0}>← Prev</Btn>
           <span className="text-sm text-gray-500">{Math.min(idx + 1, Math.max(shown.length, 1))} / {shown.length}</span>
@@ -6080,9 +6128,14 @@ function CostsTab({ batchId, batch, error, setError }: any) {
   }, [spenders.me, editId]);
 
   const [loaded, setLoaded] = useState(false);
+  // #7/#8/#9: the seats (who brought whom) and the mobiliser list (with rates: this tab is finance.view only).
+  const [seats, setSeats] = useState<any[]>([]);
+  const [mobs, setMobs] = useState<any[]>([]);
   const load = () => Promise.all([
     api(`/api/costs?batch=${batchId}`).then((d) => setItems(d.items)),
     api("/api/master-lists/cost-categories").then((d) => setCats(d.items)),
+    api(`/api/batches/${batchId}/members`).then((d) => setSeats(d.items ?? [])).catch(() => setSeats([])),
+    api("/api/master-lists/mobilisers").then((d) => setMobs(d.items ?? [])).catch(() => setMobs([])),
   ]).catch((e: any) => setError(e.message)).finally(() => setLoaded(true));
   useEffect(() => { load(); }, [batchId]);
 
@@ -6123,6 +6176,40 @@ function CostsTab({ batchId, batch, error, setError }: any) {
       new_subhead: undefined, new_head_parent: undefined,
       trainer: suggest.trainer, category: cat._id, amount: suggest.amount,
       note: `Auto-suggested: ${suggest.basis} (${suggest.name})`,
+    }));
+    costFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  // #7/#8/#9 (Umesh, 8 Dec): one mobilisation line per mobiliser on this batch - current members only (a dropped
+  // or released student is not counted) x that mobiliser's rate per candidate. Like the trainer fee it only FILLS
+  // the form. A placeholder rate is never offered as money: its line says so and its button stays disabled. A line
+  // disappears once a cost carrying its tag ([mob:<id>]) exists on this batch.
+  const mobLines = (() => {
+    const counts = new Map<string, { name: string; count: number }>();
+    for (const s of activeOnly(seats)) {
+      const id = s.mobiliser?._id ? String(s.mobiliser._id) : "";
+      if (!id) continue;
+      const cur = counts.get(id) ?? { name: s.mobiliser.name ?? "", count: 0 };
+      cur.count += 1; counts.set(id, cur);
+    }
+    return [...counts.entries()].map(([id, c]) => {
+      const m = mobs.find((x) => String(x._id) === id);
+      const rate = Number(m?.rate ?? 0);
+      return { id, name: m?.name ?? c.name, count: c.count, rate, confirmed: !!m?.rate_confirmed, amount: rate * c.count };
+    }).filter((l) => !items.some((i: any) => String(i.note ?? "").includes(`[mob:${l.id}]`)));
+  })();
+  const mobHead = cats.find((c: any) => c.active !== false && /^mobili[sz]ation$/i.test(String(c.name ?? "").trim()))
+    ?? cats.find((c: any) => c.active !== false && /mobili[sz]ation/i.test(String(c.name ?? "")));
+  function addMobSuggested(l: { id: string; name: string; count: number; rate: number; amount: number }) {
+    if (!mobHead) { setError('No "Mobilisation" cost head found - add it in Admin, Master Lists, Cost Categories.'); return; }
+    const keepBills = !editId;
+    setEditId(""); setEditRow(null);
+    setForm((f: any) => ({
+      ...(keepBills ? f : {}), entry_date: (keepBills && f.entry_date) || toInputDate(new Date()), bill_files: keepBills ? (f.bill_files ?? []) : [],
+      new_subhead: undefined, new_head_parent: undefined, trainer: undefined,
+      category: mobHead._id, amount: l.amount,
+      note: `Mobilisation: ${l.count} candidate${l.count === 1 ? "" : "s"} x Rs ${l.rate} (${l.name}) [mob:${l.id}]`,
+      spent_by: undefined, spent_by_other: l.name,
     }));
     costFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
@@ -6190,6 +6277,16 @@ function CostsTab({ batchId, batch, error, setError }: any) {
           <Btn small onClick={addSuggested}>Add as cost entry</Btn>
         </div>
       )}
+      {mobLines.map((l) => (
+        <div key={l.id} data-mobilisation-for={l.id} className={`mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${l.confirmed ? "border-blue-200 bg-blue-50 text-blue-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+          <span>
+            Mobilisation suggestion: {l.name}: {l.count} candidate{l.count === 1 ? "" : "s"} × ₹{l.rate.toLocaleString("en-IN")} = <b>₹{l.amount.toLocaleString("en-IN")}</b>
+            {!l.confirmed && <span className="block text-xs">Rate not confirmed: set it in Admin, Master Lists, Mobilisers.</span>}
+            {l.confirmed && !mobHead && <span className="block text-xs">No "Mobilisation" cost head yet: add it in Admin, Master Lists, Cost Categories.</span>}
+          </span>
+          <Btn small disabled={!l.confirmed || !mobHead} onClick={() => addMobSuggested(l)}>Add as cost entry</Btn>
+        </div>
+      ))}
       <DataTable rows={items} loading={!loaded}
         cardTitle={(r: any) => `₹${r.amount} · ${r.category?.name}`}
         storageKey="batch-costs"

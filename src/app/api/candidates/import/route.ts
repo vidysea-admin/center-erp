@@ -5,7 +5,7 @@ import { Types } from "mongoose";
 import { apiHandler, requireUser, requireEdit, assertLocationInScope, HttpError, isScoped, readFormData, translateError } from "@/lib/authz";
 import { requirePerm } from "@/lib/permissions";
 import { BatchMember, Candidate, EDUCATION_LEVEL, Location, Program, SIDH_STATUS } from "@/models";
-import { assertBatchJoinable, assignCandidateToBatch, candidateEligibility, istToday, joinRefusalFor, parseSheetDate, reenrolHoldsByCandidate, reenrolRefusal, rule20Sentence } from "@/lib/rules";
+import { assertBatchJoinable, assignCandidateToBatch, resolveMobiliserPick, candidateEligibility, istToday, joinRefusalFor, parseSheetDate, reenrolHoldsByCandidate, reenrolRefusal, rule20Sentence } from "@/lib/rules";
 import { getDefaults } from "@/lib/defaults";
 import { plain } from "@/lib/user-copy";
 import { CANDIDATE_IMPORT_FIELDS } from "@/lib/field-catalog";
@@ -76,6 +76,8 @@ export const POST = apiHandler(async (req: NextRequest) => {
       throw new HttpError(409, "That batch is not at this location / job role.");
     }
   }
+  // #7/#8/#9: one optional mobiliser for every row joined to the batch - refused here, before the sheet is read.
+  const mobilisation = joinBatch ? await resolveMobiliserPick(joinBatch, String(form.get("mobiliser") || "") || undefined) : undefined;
 
   const buf = Buffer.from(await file.arrayBuffer());
   // QA-1023: CSV date cells are coerced US-style at READ time; readUploadedWorkbook keeps them as
@@ -711,7 +713,7 @@ export const POST = apiHandler(async (req: NextRequest) => {
   for (const c of landed) {
     const rowNo = rowNoOf.get(c) ?? 0;
     try {
-      const joined = await assignCandidateToBatch({ batch: jb, candidate: c as any, actorId: user.id, defaults: joinDefaults });
+      const joined = await assignCandidateToBatch({ batch: jb, candidate: c as any, actorId: user.id, defaults: joinDefaults, mobilisation });
       result.assigned_new++;
       for (const w of [joined.rosterWarning, joined.eligibilityWarning]) if (w) result.warnings.push(w);
     } catch (e) {
@@ -725,7 +727,7 @@ export const POST = apiHandler(async (req: NextRequest) => {
     if (!ticked.has(h.holderId) || h.dupOfRow || !h.inScope) { skip(h.inScope ? (h.dupOfRow ? h.refusal! : "Not ticked - left as it is.") : "Belongs to a candidate outside your centres - left as it is."); continue; }
     if (h.refusal) { result.refused.push({ row: h.row, label: h.label, stage: "holder", reason: h.refusal }); continue; }
     try {
-      const joined = await assignCandidateToBatch({ batch: jb, candidate: h.holder, actorId: user.id, defaults: joinDefaults });
+      const joined = await assignCandidateToBatch({ batch: jb, candidate: h.holder, actorId: user.id, defaults: joinDefaults, mobilisation });
       result.assigned_existing++;
       for (const w of [joined.rosterWarning, joined.eligibilityWarning]) if (w) result.warnings.push(w);
     } catch (e) {

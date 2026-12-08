@@ -7,7 +7,7 @@ import { api, fmtDate, istTodayInput, offerable } from "@/lib/client";
 import { personLabel } from "@/lib/person";
 import { CANDIDATE_IMPORT_FIELDS } from "@/lib/field-catalog";
 import { FRESH_TAGS, JOURNEY_TAGS, isFreshCandidate, freshJourneyOf as sharedFreshJourneyOf, journeyOf as sharedJourneyOf, FUTURE_INTEREST_TAG, isFutureInterest } from "@/lib/candidate-journey";
-import { Btn, Chip, CopyBtn, DataTable, Drawer, ErrorBanner, Field, FilterPills, NameCell, ShareLinkPanel, SourceCell, copyText, inputCls , Tabs} from "@/components/ui";
+import { Btn, Chip, CopyBtn, DataTable, Drawer, ErrorBanner, Field, FilterPills, NameCell, ShareLinkPanel, SourceCell, copyText, inputCls , Tabs, MobiliserPicker, useCentreMobilisers} from "@/components/ui";
 import { useLocationCtx, usePerms } from "@/components/shell";
 import { CandidateEditDrawer } from "@/components/candidate-edit-drawer";
 import { BASE_PATH } from "@/lib/base-path";
@@ -102,6 +102,17 @@ function CandidatesInner() {
   // -235: one join date for the whole selection — the case this exists for is a handful of late
   // joiners who all belong to the same batch from the same day. Blank keeps the existing default.
   const [assignJoinOn, setAssignJoinOn] = useState("");
+  // #7/#8/#9: an optional mobiliser for everyone assigned in one go. The batches below span centres, so the pick
+  // is from every active mobiliser, and a batch at a centre that mobiliser does not serve is not offered.
+  const [assignMob, setAssignMob] = useState("");
+  const [allMobs, setAllMobs] = useState<any[]>([]);
+  useEffect(() => {
+    if (drawer !== "assign") return;
+    setAssignMob(""); // a pick from an earlier opening must not ride along unseen
+    api("/api/master-lists/mobilisers").then((d) => setAllMobs((d.items ?? []).filter((m: any) => m.active !== false))).catch(() => setAllMobs([]));
+  }, [drawer]);
+  const assignMobRow = allMobs.find((m) => String(m._id) === assignMob);
+  const mobServes = (b: any) => !assignMobRow || (assignMobRow.locations ?? []).map(String).includes(String(b.location?._id ?? b.location));
   // 2026-08-24 (Umesh): the self-registration link now pins a PROGRAMME as well as a centre, so
   // minting it is no longer a one-click action on whatever the list filter happens to be — it needs
   // an answer the filter cannot supply. `regShared` carries the two names the panel prints, because
@@ -148,6 +159,7 @@ function CandidatesInner() {
       ? { location: sp.get("location") ?? "", program: sp.get("program") ?? "", batch_id: sp.get("batch") ?? "" }
       : {},
   );
+  const importMobs = useCentreMobilisers(importState?.location || null);
 
   const load = () => {
     // Search moved into DataTable (all-column, client-side) — the fetch brings the full
@@ -249,7 +261,7 @@ function CandidatesInner() {
       `If someone genuinely joined later, set a joining date at the top of this panel instead.`,
     )) return;
     try {
-      const res = await api("/api/candidates/assign", { method: "POST", json: { batch: batch._id, candidate_ids: [...selected], joined_on: typed || undefined } });
+      const res = await api("/api/candidates/assign", { method: "POST", json: { batch: batch._id, candidate_ids: [...selected], joined_on: typed || undefined, mobiliser: assignMob || undefined } });
       const failed = res.results.filter((r: any) => !r.ok);
       const notes: string[] = [];
       if (failed.length) notes.push(`${failed.length} failed: ${failed[0].error}`);
@@ -451,6 +463,7 @@ function CandidatesInner() {
     // qa-import-into-batch (-325): the optional batch, and (on commit only) exactly the ticked holders.
     if (canAssignCandidate && importState.batch_id) {
       fd.append("batch", importState.batch_id);
+      if (importState.mobiliser) fd.append("mobiliser", importState.mobiliser);
       if (!preview) fd.append("assign_holders", JSON.stringify(importState.assign_holders ?? []));
     }
     try {
@@ -1004,7 +1017,13 @@ Archive anyway?`)) return;
               attendance can be entered for, both count from here.
             </p>
           </div>
-          {batches.map((b) => (
+          <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
+            <Field label="Mobiliser (optional)">
+              <MobiliserPicker testId="assign-mobiliser" className={inputCls} mobilisers={allMobs} value={assignMob} onChange={setAssignMob} blankLabel="Not set (choose later)" />
+            </Field>
+            <p className="mt-1 text-[11px] text-gray-500">Who brought these students in. Only batches at that mobiliser&apos;s centres are listed. It can be changed later on the batch&apos;s Enrollment tab.</p>
+          </div>
+          {batches.filter(mobServes).map((b) => (
             <button key={b._id} onClick={() => bulkAssign(b)} className="flex w-full items-center justify-between rounded-lg border px-4 py-3 text-left text-sm hover:bg-blue-50">
               <span>
                 <span className="font-medium">{b.code}</span> · {b.location?.name} · {b.program?.name}
@@ -1022,6 +1041,7 @@ Archive anyway?`)) return;
             </button>
           ))}
           {batches.length === 0 && <p className="text-sm text-gray-400">No open batches.</p>}
+          {batches.length > 0 && !batches.some(mobServes) && <p className="text-sm text-gray-400">No open batch at this mobiliser&apos;s centres.</p>}
         </div>
       </Drawer>
 
@@ -1029,7 +1049,7 @@ Archive anyway?`)) return;
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <Field label="Location" required>
-              <select className={inputCls} value={importState.location ?? ""} onChange={(e) => setImportState({ ...importState, location: e.target.value, batch_id: "", preview: undefined, assign_holders: [] })}>
+              <select className={inputCls} value={importState.location ?? ""} onChange={(e) => setImportState({ ...importState, location: e.target.value, batch_id: "", mobiliser: "", preview: undefined, assign_holders: [] })}>
                 <option value="">Select…</option>
                 {offerable(locations, importState.location).map((l) => <option key={l._id} value={l._id} title={l.name}>{l.name}</option>)}
               </select>
@@ -1052,6 +1072,12 @@ Archive anyway?`)) return;
                     .filter((b: any) => String(b.location?._id ?? b.location) === String(importState.location) && String(b.program?._id ?? b.program) === String(importState.program))
                     .map((b: any) => <option key={b._id} value={b._id}>{b.code} ({b.status})</option>)}
                 </select>
+              </Field>
+            )}
+            {canAssignCandidate && importState.batch_id && (
+              <Field label="Mobiliser for this file (optional)">
+                <MobiliserPicker testId="import-mobiliser" className={inputCls} mobilisers={importMobs} value={importState.mobiliser ?? ""}
+                  onChange={(v) => setImportState({ ...importState, mobiliser: v, preview: undefined })} blankLabel="Not set (choose later)" />
               </Field>
             )}
           </div>

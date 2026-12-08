@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireEdit, requireRole, HttpError, readJson } from "@/lib/authz";
 import { requirePerm } from "@/lib/permissions";
-import { assertMemberInScope, updateEnrollment } from "@/lib/rules";
-import { BatchMember, Candidate, CandidateResult, DailyLog, GovtAttendanceRow } from "@/models";
+import { assertMemberInScope, resolveMobiliserPick, setMobilisation, updateEnrollment } from "@/lib/rules";
+import { Batch, BatchMember, Candidate, CandidateResult, DailyLog, GovtAttendanceRow } from "@/models";
 import { audit } from "@/lib/audit";
 import { rosterCandidateFields } from "@/app/api/batches/[id]/members/route";
 
@@ -26,7 +26,28 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
   // Session users are always USER in the audit trail; the future Selenium bot gets its own
   // service credential and its own actor_type — never client-declared.
   delete body.source;
-  const m = await updateEnrollment(id, body);
+  // #7/#8/#9: the card's mobiliser select. Written through the same door as the bulk set, so the pick is
+  // checked against this seat's batch centre and audited the same way.
+  const mobiliserRaw = body.mobiliser;
+  delete body.mobiliser;
+  // Checked first, written last: a pick that is refused, or enrolment steps that are refused, leave the
+  // seat exactly as it was (review of -364: the pick used to be saved before the steps could fail).
+  let mobilisation: { batch: string; pick: Awaited<ReturnType<typeof resolveMobiliserPick>> } | null = null;
+  if (mobiliserRaw !== undefined) {
+    const seat = await BatchMember.findById(id).select("batch").lean<any>();
+    if (!seat) throw new HttpError(404, "Batch member not found");
+    const batch = await Batch.findById(seat.batch).select("location").lean<any>();
+    mobilisation = { batch: String(seat.batch), pick: await resolveMobiliserPick(batch ?? {}, mobiliserRaw) };
+  }
+  const onlyMobiliser = mobiliserRaw !== undefined && !Object.keys(body).length;
+  let m = onlyMobiliser ? await BatchMember.findById(id) : await updateEnrollment(id, body);
+  if (!m) throw new HttpError(404, "Batch member not found");
+  if (mobilisation) {
+    await setMobilisation(mobilisation.batch, [id], mobilisation.pick!, user.id);
+    m = await BatchMember.findById(id);
+    if (!m) throw new HttpError(404, "Batch member not found");
+  }
+  await m.populate("mobiliser", "name");
   // The Enrollment tab's client merges this response straight over its cached roster row
   // (`{ ...x, ...res.item }`, batches/[id]/page.tsx) — updateEnrollment returns the raw saved
   // doc with `candidate` unpopulated, so without this the merge clobbered a candidate's own
@@ -37,7 +58,7 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
   const candFields = await rosterCandidateFields(user);
   if (candFields === null) await m.populate("candidate");
   else await m.populate("candidate", candFields);
-  await audit({
+  if (!onlyMobiliser) await audit({
     entity: "BatchMember", entityId: m._id, field: "enrollment",
     newValue: { status: m.enrollment_status, reg: m.reg_done, kyc: m.kyc_done, enroll: m.enroll_done, accept: m.accept_done, issue: m.issue },
     actor: user.id,

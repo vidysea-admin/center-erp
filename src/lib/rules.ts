@@ -5,7 +5,7 @@ import crypto from "crypto";
 import { Types } from "mongoose";
 import {
   ApprovalRequest, AuditLog, Batch, BatchDocument, BATCH_DOC_TYPE, BatchMember, Candidate, CandidateResult, Closure, CostCategory, CostEntry, DailyLog, GovtAttendanceImport, GovtAttendanceRow, Invoice, Location,
-  LocationTarget, MeetingNote, Notification, Program, PublicToken, Room, Scheme, SheetChange, SLOT_OCCUPANT_FIELDS, SyncSource, TRAINER_PIPELINE, TRAINER_UNAVAILABLE_REASON, Trainer, TrainerDocument, TrainerRequest, User, WeeklyTarget,
+  LocationTarget, MeetingNote, Mobiliser, Notification, Program, PublicToken, Room, Scheme, SheetChange, SLOT_OCCUPANT_FIELDS, SyncSource, TRAINER_PIPELINE, TRAINER_UNAVAILABLE_REASON, Trainer, TrainerDocument, TrainerRequest, User, WeeklyTarget,
   COST_PAYMENT_MODE, StoredFile,
 } from "@/models";
 import { isBareOtherHeadName, OTHER_HEAD_NEEDS_NAME, COST_BILL_MAX, COST_BILL_REQUIRED, COST_SPENT_BY_REQUIRED, COST_SPENT_BY_NAME_MAX, COST_SPENT_BY_NONE } from "@/lib/validate";
@@ -807,7 +807,53 @@ export function upcomingInterestRefusal(cand: { name?: string | null; phone?: st
     `Open their record and change "Interested in" to "The current batch" first — then add them.`;
 }
 
-export async function addMemberChecked(batchId: string, candidateId: string, joined_on?: Date | null) {
+// ---- #7/#8/#9 (Umesh, 8 Dec): who brought this student in ----
+// One shape for every door that sets it: the roster add, the Candidates page assign, the import, the
+// per-card change and the tick-many bulk set. `undefined` means "this request says nothing about it".
+export type MobilisationPick = { mobiliser: Types.ObjectId | null; no_mobiliser: boolean; label: string };
+export const MOBILISATION_LABEL = { none: "No mobilisation", unset: "Not set" } as const;
+
+// The request value -> a pick, or a 400 that says what to do. A mobiliser id, "none" (came on their own),
+// or null / "" (clear it back to Not set). The mobiliser must be on the list, active, and serve THIS
+// batch's centre - the dropdown only offers those, and the server does not trust the dropdown.
+export async function resolveMobiliserPick(batch: { location?: any }, raw: unknown): Promise<MobilisationPick | undefined> {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return { mobiliser: null, no_mobiliser: false, label: MOBILISATION_LABEL.unset };
+  if (raw === "none") return { mobiliser: null, no_mobiliser: true, label: MOBILISATION_LABEL.none };
+  const id = String(raw);
+  const m = Types.ObjectId.isValid(id) ? await Mobiliser.findById(id).select("name active locations").lean<any>() : null;
+  if (!m) throw new HttpError(400, "That mobiliser is not on the list. Add them in Admin, Master Lists, Mobilisers.");
+  if (m.active === false) throw new HttpError(400, `${m.name} is marked inactive, so they cannot be picked. Make them active again in Admin, Master Lists, Mobilisers.`);
+  const centre = String(batch.location?._id ?? batch.location ?? "");
+  if (!(m.locations ?? []).some((l: unknown) => String(l) === centre)) {
+    throw new HttpError(400, `${m.name} does not work for this batch's centre. Add the centre to them in Admin, Master Lists, Mobilisers, or pick someone else.`);
+  }
+  return { mobiliser: m._id, no_mobiliser: false, label: m.name };
+}
+
+// Writes one pick onto several seats of ONE batch, all or nothing: a list naming a seat of another batch
+// changes no seat at all. Each seat gets an audit row, old -> new.
+export async function setMobilisation(batchId: string, memberIds: unknown, pick: MobilisationPick, actorId: string) {
+  const ids = [...new Set((Array.isArray(memberIds) ? memberIds : []).map((v) => String(v ?? "")))].filter(Boolean);
+  if (!ids.length) throw new HttpError(400, "Tick at least one candidate first.");
+  if (ids.some((v) => !Types.ObjectId.isValid(v))) throw new HttpError(400, "One of the ticked rows is not a roster row, so nothing was changed.");
+  const rows = await BatchMember.find({ _id: { $in: ids } }).select("batch mobiliser no_mobiliser left_on").populate("mobiliser", "name").lean<any[]>();
+  if (rows.length !== ids.length || rows.some((r) => String(r.batch) !== String(batchId))) {
+    throw new HttpError(400, "Some of the ticked rows are not on this batch, so nothing was changed.");
+  }
+  // A seat that has left is read-only on every door (updateEnrollment refuses it with 409 too).
+  if (rows.some((r) => r.left_on)) {
+    throw new HttpError(409, "Some of the ticked candidates have left this batch, so nothing was changed. Untick them and try again.");
+  }
+  await BatchMember.updateMany({ _id: { $in: ids }, batch: batchId }, { $set: { mobiliser: pick.mobiliser, no_mobiliser: pick.no_mobiliser } });
+  for (const r of rows) {
+    const was = r.no_mobiliser ? MOBILISATION_LABEL.none : r.mobiliser?.name ?? MOBILISATION_LABEL.unset;
+    if (was !== pick.label) await audit({ entity: "BatchMember", entityId: r._id, field: "mobiliser", oldValue: was, newValue: pick.label, actor: actorId });
+  }
+  return { updated: ids.length };
+}
+
+export async function addMemberChecked(batchId: string, candidateId: string, joined_on?: Date | null, mobilisation?: MobilisationPick) {
   // Both roster-add doors land here — `api/batches/[id]/members` (single) and
   // `api/candidates/assign` (bulk). ARCHITECTURE.md §3.1 records that those two have already drifted
   // apart once (QA-273: one adopted a centre-less candidate, the other refused them by comparing
@@ -1020,6 +1066,8 @@ export async function addMemberChecked(batchId: string, candidateId: string, joi
           droppedHere.issue = null;
           droppedHere.issue_note = undefined;
         }
+        // #7/#8/#9: a pick made on this join replaces the old seat's; no pick keeps what the seat had.
+        if (mobilisation) { droppedHere.mobiliser = mobilisation.mobiliser; droppedHere.no_mobiliser = mobilisation.no_mobiliser; }
         await droppedHere.save();
         await audit({
           entity: "BatchMember", entityId: droppedHere._id, field: "revived_member",
@@ -1029,7 +1077,8 @@ export async function addMemberChecked(batchId: string, candidateId: string, joi
         });
         return droppedHere;
       })()
-    : await BatchMember.create({ batch: batchId, candidate: candidateId, joined_on: resolvedJoin });
+    : await BatchMember.create({ batch: batchId, candidate: candidateId, joined_on: resolvedJoin,
+        ...(mobilisation ? { mobiliser: mobilisation.mobiliser, no_mobiliser: mobilisation.no_mobiliser } : {}) });
   await Candidate.findByIdAndUpdate(candidateId, { lifecycle_status: "Assigned" }); // Rule 21
   // Both notes ride the ONE `warning` field the two roster routes already surface (members/route.ts
   // returns it, candidates/assign collects it per candidate). Adding a second field would mean two
@@ -1110,13 +1159,15 @@ export async function assignCandidateToBatch(a: {
   joinedOn?: Date;
   actorId: string;
   defaults?: { min_age: number; max_age: number; training_cooldown_months: number };
+  // #7/#8/#9: already resolved by the door (resolveMobiliserPick), once, before anyone joins.
+  mobilisation?: MobilisationPick;
 }) {
   const { batch, candidate: c } = a;
   const refusal = joinRefusalFor(c);
   if (refusal) throw new HttpError(409, refusal);
   // QA-892: `undefined`, not `new Date()` - the default belongs to addMemberChecked, which knows whether
   // this batch already began.
-  const m = await addMemberChecked(String(batch._id), String(c._id), a.joinedOn);
+  const m = await addMemberChecked(String(batch._id), String(c._id), a.joinedOn, a.mobilisation);
   // Import convention: programme-less candidates inherit the batch's programme on enrolment.
   if (!c.program && batch.program) {
     await Candidate.updateOne({ _id: c._id }, { $set: { program: batch.program } });
