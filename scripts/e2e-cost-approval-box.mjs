@@ -1269,6 +1269,71 @@ try {
       /spent by/i.test(head) && ledRowTxt.includes(opsUser.name) && filtOpts.includes(opsUser.name) && filtOpts.some((t) => /not recorded/i.test(t)),
       JSON.stringify({ head: head.slice(0, 300), row: ledRowTxt.slice(0, 200), filtOpts: filtOpts.slice(0, 8) }));
     await sa.context.close();
+
+    // ---- #12 (Shubhi ma'am 7 Dec; Umesh 8 Dec): an Expenses section in Reports, head-wise and batch-wise ----
+    //   E1  a finance reader sees it on /reports; its total, head rows and batch rows are the Finance register's
+    //       own figures (GET /api/reports/costs - the same costRollup), not a second sum
+    //   E2  its filters are the register's: Spent by narrows it to exactly what the API gives for that filter
+    //   E3  the link opens the Finance register carrying the same filters
+    //   E4  someone without finance.view gets no section and the page never asks for the figures
+    const ex = await asPage(browser, "admin@vidysea.com", ADMIN_PW);
+    await ex.page.goto(BASE + "/reports", { waitUntil: "networkidle" });
+    const exSec = ex.page.locator('[data-testid="expenses-section"]');
+    await exSec.waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await exSec.locator('[data-testid="expenses-total"]').waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    const exApi = (await req(admin, "GET", "/api/reports/costs")).data ?? {};
+    const exTotal = await exSec.locator('[data-testid="expenses-total"]').innerText().catch(() => "");
+    // Each row as its cells' exact texts, so "1,000" cannot pass by sitting inside "21,000" or a budget.
+    const cellsOf = (sel) => exSec.locator(`${sel} tbody tr`).evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll("td")].map((td) => (td.textContent ?? "").replace(/\s+/g, " ").trim()))).catch(() => []);
+    const headRowsUi = await cellsOf('[data-testid="expenses-by-head"]');
+    const batchRowsUi = await cellsOf('[data-testid="expenses-by-batch"]');
+    const apiHeads = (exApi.by_head ?? []).filter((h) => h.amount > 0);
+    const apiBatches = exApi.unit_economics ?? [];
+    const amt = (n) => Number(n).toLocaleString("en-IN");
+    const totalSays = (text, n) => text.includes(`Total ₹${amt(n)} over`);
+    ok("E1 Reports has an Expenses section for a finance reader; its total is the Finance register's total for the same (no) filter",
+      (await exSec.count()) === 1 && totalSays(exTotal, exApi.totals?.actual) && Number(exApi.totals?.actual) > 0,
+      JSON.stringify({ sec: await exSec.count(), exTotal, api: exApi.totals?.actual }));
+    ok("E1 head-wise: one row per head with spend, each carrying that head's amount from the register",
+      headRowsUi.length === apiHeads.length && apiHeads.every((h) => headRowsUi.some((c) => c.includes(h.head) && c.includes(`₹${amt(h.amount)}`))),
+      JSON.stringify({ ui: headRowsUi.length, api: apiHeads.length, first: headRowsUi[0] }));
+    ok("E1 batch-wise: one row per batch bucket in the register, each with its amount",
+      batchRowsUi.length === apiBatches.length && apiBatches.every((b) => batchRowsUi.some((c) => c.includes(`₹${amt(b.amount)}`) && (b.key === "none" || c.some((x) => x.includes(b.batch))))),
+      JSON.stringify({ ui: batchRowsUi.length, api: apiBatches.length, first: batchRowsUi[0] }));
+    const exSpent = exSec.locator('select[aria-label="Expenses spent by filter"]');
+    await exSpent.selectOption(`u:${opsUser._id}`).catch(() => {});
+    const exApiOps = (await req(admin, "GET", `/api/reports/costs?spent_by=${encodeURIComponent(`u:${opsUser._id}`)}`)).data ?? {};
+    await ex.page.waitForFunction((want) => (document.querySelector('[data-testid="expenses-total"]')?.textContent ?? "").replace(/\s+/g, " ").includes(want),
+      `Total ₹${amt(exApiOps.totals?.actual ?? -1)} over`, { timeout: 20000 }).catch(() => {});
+    const exTotalOps = await exSec.locator('[data-testid="expenses-total"]').innerText().catch(() => "");
+    ok("E2 the Spent by filter narrows the section to exactly the register's figure for that person",
+      Number(exApiOps.totals?.actual) > 0 && Number(exApiOps.totals?.actual) < Number(exApi.totals?.actual) && totalSays(exTotalOps, exApiOps.totals?.actual),
+      JSON.stringify({ exTotalOps, api: exApiOps.totals?.actual, all: exApi.totals?.actual }));
+    // E3: all six filters set, then every one of them must be in the link.
+    const want = { spent_by: `u:${opsUser._id}`, from: "2000-01-01", to: "2100-12-31", location: String(locA._id), category: String(apiHeads[0]?.key ?? "") };
+    await exSec.locator('input[aria-label="Expenses from"]').fill(want.from).catch(() => {});
+    await exSec.locator('input[aria-label="Expenses to"]').fill(want.to).catch(() => {});
+    await exSec.locator('select[aria-label="Expenses centre filter"]').selectOption(want.location).catch(() => {});
+    await exSec.locator('select[aria-label="Expenses head filter"]').selectOption(want.category).catch(() => {});
+    const batchOpt = await exSec.locator('select[aria-label="Expenses batch filter"] option:not([value=""])').first().getAttribute("value").catch(() => null);
+    if (batchOpt) { want.batch = batchOpt; await exSec.locator('select[aria-label="Expenses batch filter"]').selectOption(batchOpt).catch(() => {}); }
+    await ex.page.waitForTimeout(800);
+    const exHref = await exSec.getByRole("link", { name: /Finance register/i }).first().getAttribute("href").catch(() => null);
+    const hrefQ = new URLSearchParams(String(exHref ?? "").split("?")[1] ?? "");
+    ok("E3 the section links to the Finance register with the same filters (all six set, all six carried)",
+      !!exHref && /\/finance\?/.test(exHref) && !!want.category && Object.entries(want).every(([k, v]) => hrefQ.get(k) === v),
+      JSON.stringify({ exHref, want, batchOpt }));
+    await ex.context.close();
+    const nfSeen = [];
+    const nf = await asPage(browser, adminNoFin.email, PW, nfSeen);
+    await nf.page.goto(BASE + "/reports", { waitUntil: "networkidle" });
+    await nf.page.locator("h1").first().waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
+    await nf.page.waitForTimeout(1500);
+    const nfApi = await req(adminNoFin.cookie, "GET", "/api/reports/costs");
+    ok("E4 without finance.view: no Expenses section, the page never asks for the figures, and the API refuses (403)",
+      (await nf.page.locator('[data-testid="expenses-section"]').count()) === 0 && !nfSeen.some((u) => u.includes("/api/reports/costs")) && nfApi.status === 403,
+      JSON.stringify({ sec: await nf.page.locator('[data-testid="expenses-section"]').count(), asked: nfSeen.filter((u) => u.includes("/api/reports/costs")).length, st: nfApi.status }));
+    await nf.context.close();
   });
 } catch (e) {
   ok("the suite ran without a crash", false, String(e?.stack ?? e).slice(0, 500));

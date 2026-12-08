@@ -427,7 +427,9 @@ await arm("C6 locations page", ui.page, async () => {
 await arm("C5 reports rollup", ui.page, async () => {
   const page = ui.page;
   await page.goto(`${BASE}/reports`, { waitUntil: "domcontentloaded" });
-  const pick = page.locator(PICK).first();
+  // /reports also carries the Expenses section's two tables (#12) at the foot of the page; this arm is
+  // about the rollup table, so its picker is the one OUTSIDE that section.
+  const pick = page.locator(`xpath=//*[@title="Choose which columns are visible"][not(ancestor::*[@data-testid="expenses-section"])]`).first();
   await pick.waitFor({ timeout: 30000 });
   await pick.click();
   const pop = page.locator("[data-dt-pop]").filter({ hasText: "Visible columns" }).first();

@@ -729,7 +729,139 @@ function ReportsInner() {
           </p>
         </div>
       </Drawer>
+      <ExpensesSection />
     </div>
+  );
+}
+
+// #12 (Shubhi ma'am 7 Dec; Umesh 8 Dec): an Expenses section in Reports, head-wise and batch-wise.
+// NOT a second sum: it reads GET /api/reports/costs - the Finance register's own door and its one rollup
+// (costRollup: by_head, unit_economics, totals) - with the register's own filter keys, so a figure here is the
+// register's figure for the same filters, and "Open in Finance register" carries them across. Money, so it is
+// finance.view only: the section is not rendered and the figures are never fetched without it (the door 403s too).
+const EXPENSE_FILTER_KEYS = ["from", "to", "location", "batch", "category", "spent_by"] as const;
+type ExpenseFilterKey = (typeof EXPENSE_FILTER_KEYS)[number];
+function ExpensesSection() {
+  const { can, loaded } = usePerms();
+  if (!loaded || !can("finance.view")) return null;
+  return <ExpensesInner />;
+}
+function ExpensesInner() {
+  const [f, setF] = useState<Record<ExpenseFilterKey, string>>({ from: "", to: "", location: "", batch: "", category: "", spent_by: "" });
+  const [d, setD] = useState<any>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [lists, setLists] = useState<{ locations: any[]; batches: any[] }>({ locations: [], batches: [] });
+  const [listErr, setListErr] = useState("");
+  const qs = new URLSearchParams(EXPENSE_FILTER_KEYS.filter((k) => f[k]).map((k) => [k, f[k]] as [string, string])).toString();
+  useEffect(() => {
+    Promise.all([api("/api/locations?limit=2000"), api("/api/batches?limit=2000")])
+      .then(([l, b]) => setLists({ locations: l.items ?? [], batches: b.items ?? [] }))
+      .catch((e) => setListErr(`The centre and batch lists did not load (${String(e?.message ?? e)}); the figures below are still right.`));
+  }, []);
+  useEffect(() => {
+    // The old figures are cleared first and a late answer for an older filter is dropped, so money
+    // is never shown under a filter it was not summed for (a failed or slow request included).
+    let live = true;
+    setBusy(true); setErr(""); setD(null);
+    api(`/api/reports/costs${qs ? `?${qs}` : ""}`)
+      .then((r) => { if (live) setD(r); })
+      .catch((e) => { if (live) setErr(String(e?.message ?? e)); })
+      .finally(() => { if (live) setBusy(false); });
+    return () => { live = false; };
+  }, [qs]);
+  const set = (k: ExpenseFilterKey, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const rupees = (n: unknown) => `₹${Number(n ?? 0).toLocaleString("en-IN")}`;
+  const sel = "mt-1 block w-full min-w-0 max-w-[13rem] rounded-lg border border-gray-200 px-2 py-1.5 text-sm";
+  const heads = (d?.by_head ?? []).filter((h: any) => h.amount > 0);
+  const batches = d?.unit_economics ?? [];
+  const spenders: { value: string; label: string }[] = d?.spender_options ?? [];
+  return (
+    <section data-testid="expenses-section" className="rounded-lg border border-gray-200 bg-white p-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-semibold">Expenses</h2>
+        <Link href={`/finance${qs ? `?${qs}` : ""}`} className="text-sm font-medium text-blue-600 hover:underline">Open in Finance register →</Link>
+      </div>
+      <div className="mb-3 flex flex-wrap items-end gap-3">
+        <label className="text-xs text-gray-500">From
+          <input type="date" value={f.from} onChange={(e) => set("from", e.target.value)} aria-label="Expenses from" className={sel + " max-w-[10rem]"} />
+        </label>
+        <label className="text-xs text-gray-500">To
+          <input type="date" value={f.to} onChange={(e) => set("to", e.target.value)} aria-label="Expenses to" className={sel + " max-w-[10rem]"} />
+        </label>
+        <label className="text-xs text-gray-500">Centre
+          <select value={f.location} onChange={(e) => set("location", e.target.value)} aria-label="Expenses centre filter" className={sel}>
+            <option value="">All</option>
+            {lists.locations.map((l: any) => <option key={l._id} value={l._id}>{l.name}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-gray-500">Batch
+          <select value={f.batch} onChange={(e) => set("batch", e.target.value)} aria-label="Expenses batch filter" className={sel}>
+            <option value="">All</option>
+            {/* Same list as the Finance register's Batch filter: narrowed by the chosen Centre, by code. */}
+            {[...lists.batches]
+              .filter((b: any) => !f.location || String(b.location?._id ?? b.location ?? "") === f.location)
+              .sort((a: any, b: any) => String(a.code ?? "").localeCompare(String(b.code ?? "")))
+              .map((b: any) => <option key={b._id} value={b._id}>{b.code}{b.location?.name ? ` · ${b.location.name}` : ""}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-gray-500">Cost head
+          <select value={f.category} onChange={(e) => set("category", e.target.value)} aria-label="Expenses head filter" className={sel}>
+            <option value="">All</option>
+            {(d?.by_head ?? []).map((h: any) => <option key={h.key} value={h.key}>{h.head}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-gray-500">Spent by
+          <select value={f.spent_by} onChange={(e) => set("spent_by", e.target.value)} aria-label="Expenses spent by filter" className={sel}>
+            <option value="">All</option>
+            {spenders.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            {f.spent_by && !spenders.some((o) => o.value === f.spent_by) && <option value={f.spent_by}>The chosen person (no entries in this view)</option>}
+          </select>
+        </label>
+        {qs && <Btn kind="ghost" onClick={() => setF({ from: "", to: "", location: "", batch: "", category: "", spent_by: "" })}>Clear</Btn>}
+      </div>
+      {err && <ErrorBanner msg={err} />}
+      {listErr && (
+        <p className="mb-2 text-xs text-amber-700">{listErr}{" "}
+          <button type="button" className="underline" onClick={() => setListErr("")}>Dismiss</button>
+        </p>
+      )}
+      {d && (
+        <p data-testid="expenses-total" className="mb-3 text-sm text-gray-700">
+          Total <b>{rupees(d.totals?.actual)}</b> over {Number(d.totals?.entries ?? 0).toLocaleString("en-IN")} cost entr{d.totals?.entries === 1 ? "y" : "ies"}
+          {qs ? " (filtered)" : ""} - the same figure as the Finance register for these filters.
+        </p>
+      )}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div data-testid="expenses-by-head">
+          <h3 className="mb-1 text-sm font-semibold text-gray-700">Head-wise</h3>
+          <DataTable storageKey="reports-expenses-head" rows={heads} loading={busy} pageSize={500}
+            cardTitle={(r: any) => `${r.head} - ${rupees(r.amount)}`}
+            columns={[
+              { key: "head", label: "Cost head", sortable: true },
+              { key: "amount", label: "Amount", sortable: true, render: (r: any) => rupees(r.amount) },
+              { key: "entries", label: "Entries", sortable: true },
+              { key: "pct_of_total", label: "% of total", sortable: true, render: (r: any) => r.pct_of_total == null ? "—" : `${r.pct_of_total}%` },
+              { key: "budget", label: "Budget", sortable: true, render: (r: any) => r.budget ? rupees(r.budget) : "—" },
+              { key: "variance", label: "Variance", sortable: true, render: (r: any) => r.variance == null ? "—" : rupees(r.variance) },
+            ]} empty="No spend for these filters." />
+        </div>
+        <div data-testid="expenses-by-batch">
+          <h3 className="mb-1 text-sm font-semibold text-gray-700">Batch-wise</h3>
+          <DataTable storageKey="reports-expenses-batch" rows={batches} loading={busy} pageSize={500}
+            cardTitle={(r: any) => `${r.batch} - ${rupees(r.amount)}`}
+            columns={[
+              { key: "batch", label: "Batch", sortable: true },
+              { key: "location", label: "Centre", sortable: true, render: (r: any) => r.location ?? "—" },
+              { key: "job_role", label: "Job role", sortable: true, render: (r: any) => r.job_role ?? "—" },
+              { key: "amount", label: "Amount", sortable: true, render: (r: any) => rupees(r.amount) },
+              { key: "entries", label: "Entries", sortable: true },
+              { key: "budget", label: "Budget", sortable: true, render: (r: any) => r.budget == null ? "—" : rupees(r.budget) },
+              { key: "variance", label: "Variance", sortable: true, render: (r: any) => r.variance == null ? "—" : rupees(r.variance) },
+            ]} empty="No spend for these filters." />
+        </div>
+      </div>
+    </section>
   );
 }
 

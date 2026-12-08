@@ -124,7 +124,11 @@ StoredFile, ApprovalRule, ApprovalRequest, AuditLog, Scheme, JobRole, CandidateD
   `reports/costs/export`, both thin doors on **`costRollup`** in `rules.ts` — the same screen-and-export
   rule the rollup follows, for the same reason. Both call `requireFinance(user, "view")` (the DOOR rule:
   this endpoint's entire purpose is money, so it 403s rather than masking fields) **and**
-  `locationFilter(user)` (whether vs whose). `costRollup` fills every grouping — by head/subhead, by
+  `locationFilter(user)` (whether vs whose). A THIRD reader of the same door, not a third sum: the
+  **Expenses section on /reports** (#12, `ExpensesSection` in `reports/page.tsx`) shows `by_head` and
+  `unit_economics` from `GET /api/reports/costs` with the register's own filter keys (from, to, location,
+  batch, category, spent_by) and links to `/finance?<same keys>`; it renders, and fetches, only with
+  `finance.view`. `costRollup` fills every grouping — by head/subhead, by
   centre, by job role, by month, batch × head, unit economics and the register — in ONE pass over one
   `find().populate().lean()`, so they sum to the same grand total by construction; its only pipelines
   take ObjectId `$in` lists lifted off documents already loaded (QA-302/347/350/395). Columns come from
