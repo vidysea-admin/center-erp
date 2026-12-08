@@ -291,9 +291,7 @@ try {
     const src = fsx.readFileSync(path.join(root, "src/lib/approvals.ts"), "utf8");
     // -352 moved the two approver sends into alertApprovers(), which requireApproval calls; counting only the
     // requireApproval body then found 1 of 3 and kept master CI red from -352 on. Both bodies are the send path.
-    const fnBody = (start) => { const i = src.indexOf(start); const j = src.indexOf("
-}
-", i); return i < 0 || j < 0 ? "" : src.slice(i, j); };
+    const fnBody = (start) => { const i = src.indexOf(start); const j = src.indexOf("\n}\n", i); return i < 0 || j < 0 ? "" : src.slice(i, j); };
     const body = fnBody("export async function requireApproval(") + fnBody("async function alertApprovers(");
     const sends = (body.match(/mailUsers(?:ByRole)?\(\{/g) ?? []).length;
     const wired = (body.match(/^\s+perRecipient,$/gm) ?? []).length;
