@@ -76,6 +76,8 @@ export type AppDefaults = {
   digest_enabled: boolean;
   // erp06: checkpoint dates for the Target vs actual certified report, "YYYY-MM-DD" comma-separated, sorted.
   report_checkpoints: string;
+  // erp06-plan: days after planned_end at which a batch's target lands on the line (Manish's sheet: 6).
+  cert_track_assessment_days: number;
 };
 
 // erp06: the one reader of a checkpoint list, used by the Defaults door (to refuse and normalise) and by the
@@ -143,6 +145,7 @@ export const DEFAULT_VALUES: AppDefaults = {
   digest_only_approval_mails: false,
   digest_enabled: true,
   report_checkpoints: "",
+  cert_track_assessment_days: 6,
 };
 
 export async function getDefaults(): Promise<AppDefaults> {

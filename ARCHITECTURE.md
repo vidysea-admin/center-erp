@@ -646,9 +646,13 @@ loaded from code. Certified means a `CandidateResult` with `result: "Pass"`, as 
 | Planned vs actual per centre per IST day, undated Passes, batches with no target | `certificationTrack` (lib/rules.ts), via `/api/reports/certification-track` |
 | The table | `CertTrackPanel` (reports/page.tsx) |
 
-Planned at date D is the sum of the targets of non-cancelled batches whose `planned_end` is on or before D. Actual
-is the Passes with `assessed_on` on or before D. A target-only save is allowed on a closed batch, the same
-carve-out the budget has.
+Planned at date D is the sum of the targets of non-cancelled batches ASSESSED on or before D, where the assessment
+day is `planned_end` + `Defaults.cert_track_assessment_days` (default 6, as Manish's batch plan of 4 Dec: one week of
+assessment after training; 0 = the planned end). Actual is the Passes with `assessed_on` on or before D on batches
+that HAVE a target - like with like, as the plan's per-centre column; Passes on a batch with no target are counted
+apart (`passes_outside_plan`). A centre with no target on any batch is not a row (9 Dec, Umesh: only the running
+centres - Basti, Muzaffarnagar, Gurugram - are on the plan; the older centres' finish-only batches stay off the line
+until someone gives them a target). A target-only save is allowed on a closed batch, the same carve-out the budget has.
 
 ### 3.0i "Is this a valid new cost entry?" — one check, two doors (-352, Umesh 12 Nov: Edit beside Withdraw)
 

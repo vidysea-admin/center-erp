@@ -1680,9 +1680,14 @@ function DefaultsTab({ error, setError }: any) {
           <textarea className={inputCls} rows={2} value={form.report_checkpoints ?? ""} placeholder="2026-12-15, 2026-12-30, 2027-01-14"
             onChange={(e) => setForm({ ...form, report_checkpoints: e.target.value })} data-report-checkpoints />
         </Field>
+        <Field label="Days from batch end to assessment">
+          <input type="number" min={0} max={60} className={inputCls} value={form.cert_track_assessment_days ?? ""}
+            onChange={(e) => setForm({ ...form, cert_track_assessment_days: e.target.value === "" ? undefined : +e.target.value })} data-cert-track-days />
+        </Field>
         <p className="mt-1 text-xs text-gray-500">
           Reports, Target vs actual certified shows, for each centre and each date here, the certified target of batches
-          planned to end by that date against the Pass results assessed by it. Leave empty to hide the table.
+          assessed by that date (planned end plus the days above; Manish&apos;s plan uses 6) against the Pass results on those
+          batches assessed by it. Only centres with at least one batch target are shown. Leave the dates empty to hide the table.
         </p>
       </Section>
 

@@ -6908,6 +6908,9 @@ ok(`-111: no API error in this run carries a Rule/DEC/QA code (${codeLeaks.lengt
   const tB = (await req("POST", "/api/locations", { code: "TB" + stamp, name: "Track B " + stamp, approval_status: "Approved" }, 201)).data.item;
   const mk = async (l) => (await req("POST", "/api/batches", { location: l._id, program: prog._id, planned_start: "2031-01-05", target_size: 40 }, 201)).data.item;
   const a1 = await mk(tA), a2 = await mk(tA), a3 = await mk(tA), b1 = await mk(tB);
+  // 9 Dec (Umesh): only the centres with a plan are tracked - a centre with no target anywhere stays off
+  const tC = (await req("POST", "/api/locations", { code: "TZ" + stamp, name: "Track C " + stamp, approval_status: "Approved" }, 201)).data.item;
+  const tCb = await mk(tC);
 
   // --- the field: optional, whole number, blank clears it ---
   const t1 = await req("PATCH", `/api/batches/${a1._id}`, { target_certified: 25, planned_end: "2031-01-20" }, 200);
@@ -6975,6 +6978,8 @@ ok(`-111: no API error in this run carries a Rule/DEC/QA code (${codeLeaks.lengt
     row(b1, "Pass", ist("2031-02-15", "00:00")), // the day after the last checkpoint
     row(b1, "Pass", null),                       // a Pass with no assessment date
     row(a3, "Pass", ist("2031-01-02")),          // a cancelled batch counts on neither side
+    row(a2, "Pass", ist("2031-01-12")),          // 9 Dec focus: a batch with no target is outside the plan
+    row(tCb, "Pass", ist("2031-01-12")),         // a centre with no targets at all is not on the report
   ]);
 
   const rep = await req("GET", "/api/reports/certification-track", undefined, 200);
@@ -6987,7 +6992,26 @@ ok(`-111: no API error in this run carries a Rule/DEC/QA code (${codeLeaks.lengt
   ok("erp06: centre A gap = actual minus planned", eq(rA?.gap, [3, -22, -21]), JSON.stringify(rA?.gap));
   ok("erp06: centre A says one live batch has no target yet (the cancelled one is not counted)", rA?.batches_without_target === 1, JSON.stringify(rA?.batches_without_target));
   ok("erp06: centre A's batch with a target but no end date is counted apart, not added to planned", rA?.batches_without_end === 1, JSON.stringify(rA?.batches_without_end));
-  ok("erp06: centre B planned/actual/gap", eq(rB?.planned, [0, 0, 10]) && eq(rB?.actual, [0, 0, 2]) && eq(rB?.gap, [0, 0, -8]), JSON.stringify(rB));
+  // Manish's sheet places a batch on the line at its ASSESSMENT date = planned end + 6 days (Defaults, default 6).
+  // B ends 10 Feb, so it is assessed 16 Feb: after the 14 Feb checkpoint.
+  ok("erp06-plan: centre B planned/actual/gap with the 6-day assessment lag", eq(rB?.planned, [0, 0, 0]) && eq(rB?.actual, [0, 0, 2]) && eq(rB?.gap, [0, 0, 2]), JSON.stringify(rB));
+  ok("erp06-plan: the report says which lag it used", rep.data.assessment_days === 6, JSON.stringify(rep.data.assessment_days));
+  ok("erp06-plan: a Pass on a batch with no target is not 'actual'; it is counted apart", rA?.passes_outside_plan === 1, JSON.stringify(rA?.passes_outside_plan));
+  ok("erp06-plan: a centre with no target on any batch is not a row", !(rep.data.rows ?? []).some((r) => idOf(r.location) === idOf(tC)), JSON.stringify((rep.data.rows ?? []).map((r) => r.location?.name)));
+  const prevLag = (await req("GET", "/api/defaults")).data.item?.cert_track_assessment_days;
+  await req("PUT", "/api/defaults", { cert_track_assessment_days: -1 }, 400);
+  await req("PUT", "/api/defaults", { cert_track_assessment_days: 2.5 }, 400);
+  // review: the edges of 0..60 and the wrong types
+  await req("PUT", "/api/defaults", { cert_track_assessment_days: 61 }, 400);
+  await req("PUT", "/api/defaults", { cert_track_assessment_days: "6" }, 400);
+  await req("PUT", "/api/defaults", { cert_track_assessment_days: null }, 400);
+  await req("PUT", "/api/defaults", { cert_track_assessment_days: 60 }, 200);
+  ok("erp06-plan: the report counts the centres left off for having no target (Track C at least)", rep.data.centres_without_targets >= 1, JSON.stringify(rep.data.centres_without_targets));
+  await req("PUT", "/api/defaults", { cert_track_assessment_days: 0 }, 200);
+  const rep0 = await req("GET", "/api/reports/certification-track", undefined, 200);
+  const rB0 = (rep0.data.rows ?? []).find((r) => idOf(r.location) === idOf(tB));
+  ok("erp06-plan: with the lag at 0 the line falls back to the planned end (B's 10 by 14 Feb)", eq(rB0?.planned, [0, 0, 10]) && rep0.data.assessment_days === 0, JSON.stringify(rB0?.planned));
+  await req("PUT", "/api/defaults", { cert_track_assessment_days: prevLag ?? 6 }, 200);
   ok("erp06: centre B counts its undated Pass separately rather than guessing a date", rB?.undated_passes === 1, JSON.stringify(rB?.undated_passes));
   ok("erp06: centre B's batch with its target cleared counts as one without a target", rB?.batches_without_target === 1, JSON.stringify(rB?.batches_without_target));
 
@@ -7014,7 +7038,7 @@ ok(`-111: no API error in this run carries a Rule/DEC/QA code (${codeLeaks.lengt
   const none = await req("GET", "/api/reports/certification-track", undefined, 200);
   ok("erp06: with no checkpoints set the report has none and says why", eq(none.data.checkpoints, []) && /checkpoint/i.test(String(none.data.note ?? "")), JSON.stringify(none.data).slice(0, 200));
   await req("PUT", "/api/defaults", { report_checkpoints: prevCk }, 200);
-  await dbt.collection("candidateresults").deleteMany({ batch: { $in: [a1, a3, b1].map((b) => new ObjectId(idOf(b))) } });
+  await dbt.collection("candidateresults").deleteMany({ batch: { $in: [a1, a2, a3, b1, tCb].map((b) => new ObjectId(idOf(b))) } });
   await mc.close();
 }
 

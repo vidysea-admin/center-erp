@@ -1089,6 +1089,7 @@ function CertTrackPanel() {
               <th className="px-3 py-2 text-right" title="Batches at this centre (not cancelled) with no certified target set yet">No target</th>
               <th className="px-3 py-2 text-right" title="Batches with a certified target but no planned end date - their target cannot be placed on a date, so it is not in the columns">Target, no end date</th>
               <th className="px-3 py-2 text-right" title="Pass results with no assessment date - they cannot be placed on a date, so they are not in the columns">Pass, no date</th>
+              <th className="px-3 py-2 text-right" title="Pass results on batches with no certified target - outside the plan, so they are not in the columns">Pass, no target</th>
             </tr>
           </thead>
           <tbody>
@@ -1099,6 +1100,7 @@ function CertTrackPanel() {
                 <td className="px-3 py-2 text-right">{r.batches_without_target || "—"}</td>
                 <td className="px-3 py-2 text-right">{r.batches_without_end || "—"}</td>
                 <td className="px-3 py-2 text-right">{r.undated_passes || "—"}</td>
+                <td className="px-3 py-2 text-right">{r.passes_outside_plan || "—"}</td>
               </tr>
             ))}
             <tr className="border-t-2 border-gray-300 font-medium" data-cert-row="total">
@@ -1107,6 +1109,7 @@ function CertTrackPanel() {
               <td className="px-3 py-2 text-right">{d.total.batches_without_target || "—"}</td>
               <td className="px-3 py-2 text-right">{d.total.batches_without_end || "—"}</td>
               <td className="px-3 py-2 text-right">{d.total.undated_passes || "—"}</td>
+              <td className="px-3 py-2 text-right">{d.total.passes_outside_plan || "—"}</td>
             </tr>
           </tbody>
         </table>
