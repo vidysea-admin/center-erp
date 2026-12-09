@@ -1625,6 +1625,9 @@ const NotificationSchema = new Schema({
   due_at: Date,
   status: { type: String, enum: NOTIFICATION_STATUS, required: true, default: "New" },
   acknowledged_by: oid("User"), acknowledged_at: Date,
+  // Follow-up alerts (certificate_pending / invoice_unpaid): when the recipients were mailed about this row. An alert
+  // raised while nobody was listed is still mailed later; a re-raise after a manual Resolve is not mailed again.
+  mailed_at: Date,
 }, { timestamps: true });
 // One live alert per condition per entity — the scheduler re-runs every few minutes and
 // must not create a duplicate each time.
@@ -1981,6 +1984,13 @@ const DefaultsSchema = new Schema({
   // erp06-plan (9 Dec): Manish's plan places a batch on the line at its ASSESSMENT date, one week after
   // training ends (the sheet uses planned end + 6 days). 0 = place it at the planned end.
   cert_track_assessment_days: { type: Number, default: 6 },
+  // alerts (goal-00 9 Dec; Umesh "Ship OFF, fill later"): two follow-up rules - certificates still Pending N days
+  // after a Pass, and invoices Raised but unpaid N days. OFF by default; nothing is raised or mailed while OFF.
+  // [ASSUMPTION] 30 and 45 days are PLACEHOLDERS until Umesh names the real thresholds and recipients.
+  followup_alerts_enabled: { type: Boolean, default: false },
+  cert_pending_alert_days: { type: Number, default: 30 },
+  invoice_unpaid_alert_days: { type: Number, default: 45 },
+  followup_alert_emails: { type: String, default: "" },
   // Client-contract counting rules, confirmed by Manish 2026-08-12.
   // "Appeared" is NOT reduced by absentees — the client counts everyone who reached assessment
   // stage. Kept as a toggle because it is a contract term, not a scheme rule, and the next

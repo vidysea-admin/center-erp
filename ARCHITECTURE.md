@@ -654,6 +654,24 @@ apart (`passes_outside_plan`). A centre with no target on any batch is not a row
 centres - Basti, Muzaffarnagar, Gurugram - are on the plan; the older centres' finish-only batches stay off the line
 until someone gives them a target). A target-only save is allowed on a closed batch, the same carve-out the budget has.
 
+### 3.0o "Who follows up?" - certificate pending and invoice unpaid alerts (alerts, goal-00 9 Dec)
+
+Two rules in the alert engine (`evaluateAlerts`, lib/alerts.ts, rule 8), behind ONE switch
+`Defaults.followup_alerts_enabled`, OFF by default (Umesh 9 Dec: "Ship OFF, fill later").
+
+| Concern | The one place |
+|---|---|
+| Certificate pending: Passes whose `certificate_status` is still Pending (or unset) `cert_pending_alert_days` after `assessed_on`, one alert per non-cancelled batch | rule 8a, lib/alerts.ts |
+| Invoice unpaid: `status: "Raised"`, `raised_on` older than `invoice_unpaid_alert_days`, no `paid_on`, one alert per invoice | rule 8b, lib/alerts.ts |
+| Who is mailed: typed addresses in `Defaults.followup_alert_emails`, at most 20, one mail per address per tick covering every open alert not yet mailed (`Notification.mailed_at`). An alert raised while nobody is listed goes once the list is filled; a re-raise within 7 days of a mail for the same type+entity (after a manual Resolve) is not re-mailed; a tick where every send failed retries next tick | `parseFollowupEmails` (lib/defaults.ts), rule 8c |
+| Settings, validation (days 1..365, real addresses), hidden list for non-managers | Admin, Defaults "Follow-up alerts"; `/api/defaults` |
+
+While OFF: nothing is raised, standing ones resolve, nobody is mailed. In-app alerts go to Admin and Operations plus
+the centre's Center Managers (`alertRoles`). Raised alerts dedupe and auto-resolve like every other rule.
+[ASSUMPTION] 30 and 45 days and the empty recipient list are placeholders until Umesh names the real ones.
+Tests reach the engine through the test-only `/api/test/alerts-tick` (404 outside a `center_erp_ci*` DB, Admin
+only); mail runs with MAIL_DISABLED, so an attempted mail is a MailLog row with status "skipped".
+
 ### 3.0i "Is this a valid new cost entry?" — one check, two doors (-352, Umesh 12 Nov: Edit beside Withdraw)
 
 A new cost entry reaches the server through two doors, and they must accept exactly the same entries:

@@ -7042,5 +7042,131 @@ ok(`-111: no API error in this run carries a Rule/DEC/QA code (${codeLeaks.lengt
   await mc.close();
 }
 
+// ---- alerts (goal-00, 9 Dec; Umesh "Ship OFF, fill later"): certificate pending / invoice raised but unpaid ----
+// Two follow-up rules in the alert engine, behind one Admin master switch that is OFF by default. Thresholds and
+// mail recipients are Admin Defaults with placeholder values. While OFF nothing is raised and nothing is mailed;
+// every test env runs MAIL_DISABLED=1, so a mail that WOULD go is a MailLog row with status "skipped".
+{
+  const { MongoClient, ObjectId } = await import("mongodb");
+  const mc = new MongoClient(process.env.MONGODB_URL || "mongodb://127.0.0.1:27017");
+  await mc.connect();
+  const dbt = mc.db(process.env.MONGODB_DB || "center_erp_ci");
+  const idOf = (v) => String(v?._id ?? v ?? "");
+  const DAY = 24 * 3600e3, now = Date.now();
+  const loc = (await req("POST", "/api/locations", { code: "AL" + stamp, name: "Alert Centre " + stamp, approval_status: "Approved" }, 201)).data.item;
+  const mkB = async () => (await req("POST", "/api/batches", { location: loc._id, program: prog._id, planned_start: "2031-01-05", target_size: 40 }, 201)).data.item;
+  const bOld = await mkB(), bNew = await mkB(), bInv = await mkB(), bPaid = await mkB();
+  // review (lens B): the edges each get a row - unset status, a cancelled batch, Raised-but-paid_on, a standing unpaid invoice
+  const bUnset = await mkB(), bCan = await mkB(), bInvPaidOn = await mkB(), bInvStay = await mkB();
+  const passRow = (b, daysAgo, cert = "Pending") => ({ batch: new ObjectId(idOf(b)), candidate: new ObjectId(), batch_member: new ObjectId(), result: "Pass",
+    assessed_on: new Date(now - daysAgo * DAY), certificate_status: cert, createdAt: new Date(), updatedAt: new Date() });
+  await dbt.collection("candidateresults").insertMany([
+    passRow(bOld, 40), passRow(bOld, 41), passRow(bOld, 40, "Issued"), // 2 pending for 40+ days, 1 already issued
+    passRow(bNew, 10),
+    (() => { const r = passRow(bUnset, 40); delete r.certificate_status; return r; })(), // status never set: still pending
+    passRow(bCan, 40),                                         // pending, but the batch is cancelled                                          // pending, but only 10 days
+  ]);
+  await dbt.collection("invoices").insertMany([
+    { batch: new ObjectId(idOf(bInv)), status: "Raised", invoice_no: "AL-INV-" + stamp, amount: 1000, raised_on: new Date(now - 50 * DAY), createdAt: new Date(), updatedAt: new Date() },
+    { batch: new ObjectId(idOf(bPaid)), status: "Paid", invoice_no: "AL-PAID-" + stamp, amount: 1000, raised_on: new Date(now - 90 * DAY), paid_on: new Date(now - 5 * DAY), createdAt: new Date(), updatedAt: new Date() },
+    { batch: new ObjectId(idOf(bInvPaidOn)), status: "Raised", invoice_no: "AL-PON-" + stamp, amount: 1000, raised_on: new Date(now - 60 * DAY), paid_on: new Date(now - 2 * DAY), createdAt: new Date(), updatedAt: new Date() },
+    { batch: new ObjectId(idOf(bInvStay)), status: "Raised", invoice_no: "AL-STAY-" + stamp, amount: 1000, raised_on: new Date(now - 70 * DAY), createdAt: new Date(), updatedAt: new Date() },
+  ]);
+  await dbt.collection("batches").updateOne({ _id: new ObjectId(idOf(bCan)) }, { $set: { status: "Cancelled" } });
+  const invId = idOf(await dbt.collection("invoices").findOne({ invoice_no: "AL-INV-" + stamp }));
+  const paidId = idOf(await dbt.collection("invoices").findOne({ invoice_no: "AL-PAID-" + stamp }));
+  const notes = async (type) => dbt.collection("notifications").find({ type }).toArray();
+  const open = async (type) => (await notes(type)).filter((n) => ["New", "Acknowledged"].includes(n.status));
+  const mails = async () => dbt.collection("maillogs").countDocuments({ subject: /follow-up alert/i });
+  const tick = async () => (await req("POST", "/api/test/alerts-tick", { now: new Date(now).toISOString() }, 200)).data;
+
+  // --- the defaults: OFF, placeholder thresholds, nobody to mail ---
+  const d0 = (await req("GET", "/api/defaults")).data.item;
+  ok("alerts: the master switch is OFF by default", d0?.followup_alerts_enabled === false, JSON.stringify(d0?.followup_alerts_enabled));
+  ok("alerts: placeholder thresholds - certificate 30 days, invoice 45 days", d0?.cert_pending_alert_days === 30 && d0?.invoice_unpaid_alert_days === 45, JSON.stringify([d0?.cert_pending_alert_days, d0?.invoice_unpaid_alert_days]));
+  ok("alerts: no recipients by default", d0?.followup_alert_emails === "", JSON.stringify(d0?.followup_alert_emails));
+
+  // --- OFF: a tick raises nothing and mails nobody ---
+  const t0 = await tick();
+  ok("alerts: the test door runs a tick", Array.isArray(t0.checked), JSON.stringify(t0).slice(0, 200));
+  ok("alerts OFF: no certificate-pending alert is raised", (await notes("certificate_pending")).length === 0, String((await notes("certificate_pending")).length));
+  ok("alerts OFF: no invoice-unpaid alert is raised", (await notes("invoice_unpaid")).length === 0, String((await notes("invoice_unpaid")).length));
+  ok("alerts OFF: no follow-up mail is attempted", (await mails()) === 0 && (t0.mailed ?? []).length === 0, JSON.stringify(t0.mailed));
+
+  // --- validation and who may set them ---
+  await req("PUT", "/api/defaults", { followup_alerts_enabled: "yes" }, 400);
+  await req("PUT", "/api/defaults", { cert_pending_alert_days: 0 }, 400);
+  await req("PUT", "/api/defaults", { cert_pending_alert_days: 2.5 }, 400);
+  await req("PUT", "/api/defaults", { invoice_unpaid_alert_days: 366 }, 400);
+  await req("PUT", "/api/defaults", { followup_alert_emails: "not-an-address" }, 400);
+  const tooMany = await req("PUT", "/api/defaults", { followup_alert_emails: Array.from({ length: 21 }, (_, i) => `x${i}@vidysea-test.local`).join(",") }, 400);
+  ok("alerts: 21 recipients are refused with a sentence that names the cap", /21 addresses.*at most 20/.test(JSON.stringify(tooMany.data)), JSON.stringify(tooMany.data));
+  const opsAl = await loginAs("ops@vidysea.com", "CiOnly@123");
+  { const keep = cookie; cookie = opsAl; try { await req("PUT", "/api/defaults", { followup_alerts_enabled: true }, 403); } finally { cookie = keep; } }
+  const stillOff = (await req("GET", "/api/defaults")).data.item;
+  ok("alerts: refused writes left the switch OFF and the placeholders in place", stillOff?.followup_alerts_enabled === false && stillOff?.cert_pending_alert_days === 30, JSON.stringify(stillOff?.followup_alerts_enabled));
+
+  // --- ON: the right entities raise once, the configured address gets one mail ---
+  const to = `alerts.${stamp}@vidysea-test.local`;
+  const on = await req("PUT", "/api/defaults", { followup_alerts_enabled: true, followup_alert_emails: ` ${to} ` }, 200);
+  ok("alerts: recipients are stored trimmed", on.data.item?.followup_alert_emails === to, JSON.stringify(on.data.item?.followup_alert_emails));
+  const t1 = await tick();
+  const cp = await open("certificate_pending"), iu = await open("invoice_unpaid");
+  ok("alerts ON: the batch with Passes pending a certificate for 30+ days raises", cp.some((n) => idOf(n.entity_id) === idOf(bOld)), JSON.stringify(cp.map((n) => n.message)));
+  ok("alerts ON: the message counts only the still-pending certificates (2, not the issued one)", cp.some((n) => idOf(n.entity_id) === idOf(bOld) && /\b2\b/.test(n.message)), JSON.stringify(cp.find((n) => idOf(n.entity_id) === idOf(bOld))?.message));
+  ok("alerts ON: a Pass only 10 days old does not raise", !cp.some((n) => idOf(n.entity_id) === idOf(bNew)), "");
+  ok("alerts ON: the invoice raised 50 days ago and not paid raises", iu.some((n) => idOf(n.entity_id) === invId), JSON.stringify(iu.map((n) => n.message)));
+  ok("alerts ON: a paid invoice never raises", !iu.some((n) => idOf(n.entity_id) === paidId), "");
+  const ponId = idOf(await dbt.collection("invoices").findOne({ invoice_no: "AL-PON-" + stamp }));
+  ok("alerts ON: a Raised invoice that has a paid date does not raise", !iu.some((n) => idOf(n.entity_id) === ponId), "");
+  ok("alerts ON: a Pass whose certificate status was never set counts as pending", cp.some((n) => idOf(n.entity_id) === idOf(bUnset)), "");
+  ok("alerts ON: a cancelled batch never raises", !cp.some((n) => idOf(n.entity_id) === idOf(bCan)), "");
+  ok("alerts ON: the configured address gets the follow-up mail (skipped here: MAIL_DISABLED)",
+    (t1.mailed ?? []).includes(to) && (await dbt.collection("maillogs").countDocuments({ to, subject: /follow-up alert/i })) === 1, JSON.stringify(t1.mailed));
+  await tick();
+  ok("alerts ON: a second tick does not raise the same alert again", (await open("certificate_pending")).filter((n) => idOf(n.entity_id) === idOf(bOld)).length === 1, "");
+  ok("alerts ON: a second tick with nothing new mails nobody", (await dbt.collection("maillogs").countDocuments({ to, subject: /follow-up alert/i })) === 1, "");
+
+  // review: someone presses Resolved while the certificates are still pending - the engine raises it again, but the
+  // people already mailed about it are not mailed again (mailed_at, 7-day memory per type + entity)
+  await dbt.collection("notifications").updateMany({ type: "certificate_pending", entity_id: new ObjectId(idOf(bOld)) }, { $set: { status: "Resolved" } });
+  await tick();
+  ok("alerts ON: a hand-resolved alert whose condition still holds comes back", (await open("certificate_pending")).some((n) => idOf(n.entity_id) === idOf(bOld)), "");
+  ok("alerts ON: ...but it is not mailed a second time", (await dbt.collection("maillogs").countDocuments({ to, subject: /follow-up alert/i })) === 1,
+    String(await dbt.collection("maillogs").countDocuments({ to, subject: /follow-up alert/i })));
+  // review: "fill later" - an alert raised while nobody is listed is mailed once a recipient is added
+  const bLate = await mkB();
+  await dbt.collection("candidateresults").insertOne(passRow(bLate, 35));
+  await req("PUT", "/api/defaults", { followup_alert_emails: "" }, 200);
+  await tick();
+  ok("alerts ON with nobody listed: the alert is still raised", (await open("certificate_pending")).some((n) => idOf(n.entity_id) === idOf(bLate)), "");
+  const to2 = `alerts2.${stamp}@vidysea-test.local`;
+  await req("PUT", "/api/defaults", { followup_alert_emails: to2 }, 200);
+  const tLate = await tick();
+  const late = await dbt.collection("maillogs").find({ to: to2, subject: /follow-up alert/i }).toArray();
+  ok("alerts: an alert raised before anyone was listed is mailed once a recipient is added", late.length === 1 && (tLate.mailed ?? []).includes(to2), JSON.stringify({ n: late.length, m: tLate.mailed }));
+  await tick();
+  ok("alerts: ...and only once", (await dbt.collection("maillogs").countDocuments({ to: to2, subject: /follow-up alert/i })) === 1, "");
+  await req("PUT", "/api/defaults", { followup_alert_emails: to }, 200);
+
+  // --- the condition ends: paying the invoice resolves its alert ---
+  await dbt.collection("invoices").updateOne({ _id: new ObjectId(invId) }, { $set: { status: "Paid", paid_on: new Date(now) } });
+  await tick();
+  ok("alerts ON: once the invoice is paid its alert resolves", !(await open("invoice_unpaid")).some((n) => idOf(n.entity_id) === invId), "");
+
+  // --- OFF again: the standing alerts resolve, and nothing more is mailed ---
+  await req("PUT", "/api/defaults", { followup_alerts_enabled: false }, 200);
+  await tick();
+  ok("alerts OFF again: the open certificate alerts resolve", (await open("certificate_pending")).length === 0, String((await open("certificate_pending")).length));
+  ok("alerts OFF again: the alert of an invoice that is STILL unpaid resolves too", (await open("invoice_unpaid")).length === 0, String((await open("invoice_unpaid")).length));
+  const t2 = await tick();
+  ok("alerts OFF again: a tick mails nobody", (t2.mailed ?? []).length === 0, JSON.stringify(t2.mailed));
+
+  await req("PUT", "/api/defaults", { followup_alert_emails: "" }, 200);
+  await dbt.collection("candidateresults").deleteMany({ batch: { $in: [bOld, bNew, bLate, bUnset, bCan].map((b) => new ObjectId(idOf(b))) } });
+  await dbt.collection("invoices").deleteMany({ invoice_no: { $in: ["AL-INV-" + stamp, "AL-PAID-" + stamp, "AL-PON-" + stamp, "AL-STAY-" + stamp] } });
+  await mc.close();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
