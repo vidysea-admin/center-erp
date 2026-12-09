@@ -5,6 +5,7 @@
 // Run: node scripts/e2e-trainer-pipeline.mjs
 // QA-1692: guarded via requireLocalBase (db-guard.mjs) — see e2e.mjs's own note.
 import { requireLocalBase } from "./db-guard.mjs";
+import * as XLSX from "xlsx";
 const BASE = requireLocalBase("e2e-trainer-pipeline", process.env.BASE_URL || "http://localhost:3000/erp");
 let cookie = "";
 let pass = 0, fail = 0;
@@ -161,9 +162,32 @@ const appr = await req("POST", T, { target: "NSDC Approved" }, 200);
 ok("approval clears the old rejection remarks", !appr.data.item.nsdc_remarks, appr.data.item.nsdc_remarks);
 
 // ---- payment, TOT, TR ID ----
-const paid = await req("POST", T, { target: "TOT Payment Done", payload: { payment_reference: "NEFT-" + stamp } }, 200);
-ok("the ₹3250 eligibility payment is recorded", paid.data.item.eligibility_payment_amount === 3250 && !!paid.data.item.paid_on,
-  JSON.stringify({ amt: paid.data.item.eligibility_payment_amount, on: paid.data.item.paid_on }));
+// trainer-pay #5 (goal-00, 2026-12-09): marking the TOT payment done records what was paid, who paid it and how.
+// Junk is refused BEFORE the stage moves; the amount actually paid is what the cost ledger books.
+{
+  const bads = {
+    amount: await req("POST", T, { target: "TOT Payment Done", payload: { tot_paid_amount: -5 } }),
+    amountText: await req("POST", T, { target: "TOT Payment Done", payload: { tot_paid_amount: "lots" } }),
+    mode: await req("POST", T, { target: "TOT Payment Done", payload: { tot_paid_mode: "Bitcoin" } }),
+    by: await req("POST", T, { target: "TOT Payment Done", payload: { tot_paid_by: { x: 1 } } }),
+  };
+  const still = (await req("GET", `/api/trainers/${tr._id}`)).data.item;
+  ok("TP1 trainer-pay: a negative / non-number amount, an unknown mode or a non-text payer is refused (400) and the stage does not move",
+    Object.values(bads).every((r) => r.status === 400) && still.pipeline_status === "NSDC Approved",
+    JSON.stringify({ ...Object.fromEntries(Object.entries(bads).map(([k, r]) => [k, r.status])), stage: still.pipeline_status }));
+}
+const paid = await req("POST", T, { target: "TOT Payment Done", payload: { payment_reference: "NEFT-" + stamp, tot_paid_amount: 3000, tot_paid_by: "Vidysea office (fake)", tot_paid_mode: "UPI" } }, 200);
+ok("TP2 trainer-pay: the TOT payment's amount, payer and mode are stored on the trainer",
+  paid.data?.item?.tot_paid_amount === 3000 && paid.data?.item?.tot_paid_by === "Vidysea office (fake)" && paid.data?.item?.tot_paid_mode === "UPI",
+  JSON.stringify({ a: paid.data?.item?.tot_paid_amount, b: paid.data?.item?.tot_paid_by, m: paid.data?.item?.tot_paid_mode }));
+{
+  const costs = (await req("GET", "/api/costs?limit=1000")).data.items ?? [];
+  const mine = costs.filter((c) => String(c.trainer?._id ?? c.trainer ?? "") === String(tr._id));
+  ok("TP3 trainer-pay: the cost ledger books the amount actually paid (3000), once", mine.length === 1 && mine[0].amount === 3000,
+    JSON.stringify(mine.map((c) => c.amount)));
+}
+ok("the ₹3250 eligibility payment is recorded", paid.data?.item?.eligibility_payment_amount === 3250 && !!paid.data?.item?.paid_on,
+  JSON.stringify(paid.data).slice(0, 160));
 await req("POST", T, { target: "TOT Scheduled", date: new Date().toISOString() }, 200);
 await req("POST", T, { target: "TOT In Progress" }, 200);
 await req("POST", T, { target: "Certified" }, 400); // Rule T5 — no TR ID
@@ -543,6 +567,134 @@ ok("a dropped trainer can be re-opened if they come back", reopened.data.item.pi
   const opsBypass = await fetch(BASE + CT, { method: "POST", headers: { "Content-Type": "application/json", cookie: oCookie }, body: JSON.stringify({ target: "Certified", bypass: true }) });
   ok("-202: ...while the bypass right itself is still denied to them - correcting a date is not setting a status",
     opsBypass.status === 403, `got ${opsBypass.status}`);
+}
+
+// ---- trainer-pay #5/#6 (goal-00, 2026-12-09): three payment types, a total, and past payments in bulk ----
+// The three type NAMES are Shubhi's to give; until then they are placeholders marked "to confirm (Shubhi)" and an
+// Admin can rename them in Defaults. Every row below is FAKE (no real trainer, no real money).
+{
+  const dflt = (await req("GET", "/api/defaults")).data?.item ?? {};
+  const types = String(dflt.trainer_pay_types ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  ok("PY0 types: three payment types are served, each a placeholder marked 'to confirm (Shubhi)'",
+    types.length === 3 && types.every((t) => /to confirm \(Shubhi\)/.test(t)), JSON.stringify(dflt.trainer_pay_types));
+  const P = `/api/trainers/${tr._id}/payments`;
+  const pay = (body, cookieOver) => fetch(BASE + P, { method: "POST", headers: { "Content-Type": "application/json", cookie: cookieOver ?? cookie }, body: JSON.stringify(body) })
+    .then(async (r) => ({ status: r.status, data: await r.json().catch(() => ({})) }));
+  const good = { type: types[0], amount: 1200, paid_on: "2026-11-02", paid_by: "Centre JPR (fake)", mode: "Bank transfer", reference: "FAKE-" + stamp + "-1" };
+  const p1 = await pay(good);
+  const p2 = await pay({ ...good, type: types[1], amount: 800, reference: "FAKE-" + stamp + "-2" });
+  const after2 = (await req("GET", `/api/trainers/${tr._id}`)).data.item ?? {};
+  ok("PY1 add: two payments of two types are recorded on the trainer (201 each)",
+    p1.status === 201 && p2.status === 201 && (after2.payments ?? []).length === 2, `got ${p1.status}/${p2.status}, ${JSON.stringify(after2.payments ?? null).slice(0, 160)}`);
+  ok("PY2 total: the trainer carries a total per type and an overall total (1200 + 800 = 2000; the third type is 0)",
+    after2.payment_totals?.total === 2000 && after2.payment_totals?.by_type?.[types[0]] === 1200 && after2.payment_totals?.by_type?.[types[1]] === 800 && after2.payment_totals?.by_type?.[types[2]] === 0,
+    JSON.stringify(after2.payment_totals));
+  const tomorrow = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  const refusals = {
+    type: await pay({ ...good, type: "Not a type" }), zero: await pay({ ...good, amount: 0 }), text: await pay({ ...good, amount: "abc" }),
+    future: await pay({ ...good, paid_on: tomorrow }), badDate: await pay({ ...good, paid_on: "2026-13-45" }),
+    mode: await pay({ ...good, mode: "Bitcoin" }), noPayer: await pay({ ...good, paid_by: "  " }),
+  };
+  ok("PY3 refuse: unknown type, amount 0 or text, a future or impossible date, unknown mode, blank payer - each a 400",
+    Object.values(refusals).every((r) => r.status === 400 && String(r.data?.error ?? "").length > 8), JSON.stringify(Object.fromEntries(Object.entries(refusals).map(([k, r]) => [k, r.status]))));
+  ok("PY3b: those refusals wrote nothing", ((await req("GET", `/api/trainers/${tr._id}`)).data.item?.payments ?? []).length === 2);
+
+  // Operations holds trainers.manage, so it records payments too
+  const csrfO = await fetch(BASE + "/api/auth/csrf"); const { csrfToken: tokO } = await csrfO.json(); const cO = csrfO.headers.get("set-cookie").split(";")[0];
+  const lO = await fetch(BASE + "/api/auth/callback/credentials", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", cookie: cO },
+    body: new URLSearchParams({ csrfToken: tokO, email: "ops@vidysea.com", password: "CiOnly@123" }), redirect: "manual" });
+  const sO = (lO.headers.getSetCookie?.() ?? [lO.headers.get("set-cookie")]).flat().filter(Boolean).map((c) => c.split(";")[0]).find((c) => c.includes("session-token"));
+  const opsCookie = [cO, sO].join("; ");
+  const p3 = await pay({ ...good, type: types[2], amount: 500, mode: "Cash", reference: "FAKE-" + stamp + "-3" }, opsCookie);
+  ok("PY4 who: Operations (trainers.manage) can record a payment", p3.status === 201, `got ${p3.status} ${JSON.stringify(p3.data).slice(0, 120)}`);
+
+  const pid = (p3.data?.item?.payments ?? []).find((x) => x.reference === "FAKE-" + stamp + "-3")?._id;
+  const del = pid ? await req("DELETE", `${P}/${pid}`) : { status: 0 };
+  const afterDel = (await req("GET", `/api/trainers/${tr._id}`)).data.item ?? {};
+  ok("PY5 remove: a wrongly entered payment can be removed, and the total drops back (2000)",
+    del.status === 200 && afterDel.payment_totals?.total === 2000 && (afterDel.payments ?? []).length === 2, `del ${del.status}, total ${afterDel.payment_totals?.total}`);
+
+  // bulk: the sample file, then a fake sheet through preview and confirm
+  const sample = await fetch(BASE + "/api/trainers/payments/import", { headers: { cookie } });
+  const sampleText = await sample.text();
+  ok("PY6 sample: a sample file with the expected columns and FAKE rows can be downloaded",
+    sample.status === 200 && /phone/i.test(sampleText) && /type/i.test(sampleText) && /amount/i.test(sampleText) && /paid_on/i.test(sampleText) && /fake/i.test(sampleText),
+    `${sample.status} ${sampleText.slice(0, 160)}`);
+  const sheetRows = [
+    { phone: tr.phone, type: types[2], amount: 650, paid_on: "2026-10-15", paid_by: "Head office (fake)", mode: "UPI", reference: "FAKE-" + stamp + "-imp" },
+    { phone: "9000000001", type: types[0], amount: 100, paid_on: "2026-10-15", paid_by: "x (fake)", mode: "UPI", reference: "FAKE-nobody" },
+    { phone: tr.phone, type: types[0], amount: "abc", paid_on: "2026-10-15", paid_by: "x (fake)", mode: "UPI", reference: "FAKE-badamt" },
+    { phone: tr.phone, ...Object.fromEntries(Object.entries(good).filter(([k]) => k !== "type")), type: types[0] }, // the same as PY1 -> duplicate
+  ];
+  const ws = XLSX.utils.json_to_sheet(sheetRows); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Payments");
+  const xbuf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+  const upload = async (confirm) => {
+    const fd = new FormData();
+    fd.append("file", new Blob([xbuf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "fake-past-payments.xlsx");
+    if (confirm) fd.append("confirm", "1");
+    const r = await fetch(BASE + "/api/trainers/payments/import", { method: "POST", headers: { cookie }, body: fd });
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  };
+  const preview = await upload(false);
+  const afterPreview = ((await req("GET", `/api/trainers/${tr._id}`)).data.item?.payments ?? []).length;
+  const s = preview.data?.summary ?? {};
+  ok("PY7 preview: the fake sheet is checked row by row (1 ready, 2 errors with reasons, 1 already recorded) and NOTHING is written",
+    preview.status === 200 && s.ready === 1 && s.errors === 2 && s.duplicates === 1 && afterPreview === 2
+      && (preview.data?.rows ?? []).filter((r) => r.status === "error").every((r) => String(r.reason ?? "").length > 8),
+    JSON.stringify({ st: preview.status, s, afterPreview, rows: (preview.data?.rows ?? []).map((r) => [r.status, r.reason]) }).slice(0, 400));
+  const commit = await upload(true);
+  const afterCommit = (await req("GET", `/api/trainers/${tr._id}`)).data.item ?? {};
+  const imported = (afterCommit.payments ?? []).find((x) => x.reference === "FAKE-" + stamp + "-imp");
+  ok("PY8 confirm: only the ready row is written, marked as imported, and the total includes it (2000 + 650)",
+    commit.status === 200 && commit.data?.summary?.written === 1 && imported?.source === "import" && afterCommit.payment_totals?.total === 2650,
+    JSON.stringify({ st: commit.status, s: commit.data?.summary, src: imported?.source, total: afterCommit.payment_totals?.total }));
+  const again = await upload(true);
+  ok("PY9 again: the same sheet confirmed twice writes nothing the second time", again.status === 200 && again.data?.summary?.written === 0
+    && ((await req("GET", `/api/trainers/${tr._id}`)).data.item?.payments ?? []).length === 3, JSON.stringify(again.data?.summary));
+
+  // the names are configurable (Admin), exactly three, distinct
+  const ren = await req("PUT", "/api/defaults", { trainer_pay_types: "Fake A, Fake B, Fake C" });
+  const two = await req("PUT", "/api/defaults", { trainer_pay_types: "Only, Two" });
+  const dupe = await req("PUT", "/api/defaults", { trainer_pay_types: "Same, same, Other" });
+  ok("PY10 config: an Admin renames the three types; fewer than three or a repeated name is refused (400)",
+    ren.status === 200 && two.status === 400 && dupe.status === 400, `${ren.status}/${two.status}/${dupe.status}`);
+  await req("PUT", "/api/defaults", { trainer_pay_types: String(dflt.trainer_pay_types ?? "") });
+
+  // reviewer follow-ups: a date-time Excel serial is THAT day (not rounded to the next), and the same payment twice
+  // in one sheet is written once
+  const serial = 46130.75; // 6 pm on that day
+  const serialDay = new Date(Date.UTC(1899, 11, 30) + 46130 * 86_400_000).toISOString().slice(0, 10);
+  const rows2 = [
+    { phone: tr.phone, type: types[1], amount: 310, paid_on: serial, paid_by: "Serial (fake)", mode: "Cash", reference: "FAKE-" + stamp + "-serial" },
+    { phone: tr.phone, type: types[1], amount: 320, paid_on: "2026-10-20", paid_by: "Twice (fake)", mode: "Cash", reference: "FAKE-" + stamp + "-twice" },
+    { phone: tr.phone, type: types[1], amount: 320, paid_on: "2026-10-20", paid_by: "Twice (fake)", mode: "Cash", reference: "FAKE-" + stamp + "-twice" },
+  ];
+  const wb2 = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb2, XLSX.utils.json_to_sheet(rows2), "P");
+  const fd2 = new FormData();
+  fd2.append("file", new Blob([XLSX.write(wb2, { type: "buffer", bookType: "xlsx" })]), "fake-2.xlsx"); fd2.append("confirm", "1");
+  const r2 = await fetch(BASE + "/api/trainers/payments/import", { method: "POST", headers: { cookie }, body: fd2 });
+  const d2 = await r2.json().catch(() => ({}));
+  const impAfter = (await req("GET", `/api/trainers/${tr._id}`)).data.item ?? {};
+  const ser = (impAfter.payments ?? []).find((x) => x.reference === "FAKE-" + stamp + "-serial");
+  ok("PY11 import: a duplicate row inside one sheet is written once, and an Excel date-time serial keeps its own day",
+    r2.status === 200 && d2.summary?.written === 2 && d2.summary?.duplicates === 1 && String(ser?.paid_on ?? "").slice(0, 10) === serialDay,
+    JSON.stringify({ st: r2.status, s: d2.summary, got: ser?.paid_on, want: serialDay }));
+
+  // pay is written only through its own doors - the plain trainer PATCH drops it
+  const n0 = (impAfter.payments ?? []).length;
+  await req("PATCH", `/api/trainers/${tr._id}`, { payments: [], tot_paid_amount: 1, tot_paid_by: "sneak" });
+  const patchAfter = (await req("GET", `/api/trainers/${tr._id}`)).data.item ?? {};
+  ok("PY12 the plain trainer PATCH cannot rewrite payments or the TOT paid fields",
+    (patchAfter.payments ?? []).length === n0 && patchAfter.tot_paid_by !== "sneak" && patchAfter.tot_paid_amount !== 1, JSON.stringify({ n: (patchAfter.payments ?? []).length, by: patchAfter.tot_paid_by }));
+
+  // a bypass skips gates, not the check on what was paid
+  const bt = (await req("POST", "/api/trainers", { name: "TEST-TPbyp " + stamp, phone: "8" + String(Date.now()).slice(-9), skills: ["TPB"] }, 201)).data.item;
+  const junk = await req("POST", `/api/trainers/${bt._id}/transition`, { target: "TOT Payment Done", bypass: true, reason: "paperwork later", payload: { tot_paid_amount: -5 } });
+  const btAfter = (await req("GET", `/api/trainers/${bt._id}`)).data.item ?? {};
+  const okBy = await req("POST", `/api/trainers/${bt._id}/transition`, { target: "TOT Payment Done", bypass: true, reason: "paperwork later", payload: { tot_paid_amount: 2900, tot_paid_by: "Bypass (fake)", tot_paid_mode: "Cash" } });
+  ok("PY13 bypass: junk TOT payment is a 400 with the stage unmoved; good values are stored on the bypass path too",
+    junk.status === 400 && btAfter.pipeline_status === "Fresh Lead" && okBy.status === 200 && okBy.data?.item?.tot_paid_amount === 2900 && okBy.data?.item?.tot_paid_mode === "Cash",
+    JSON.stringify({ junk: junk.status, st: btAfter.pipeline_status, ok: okBy.status, amt: okBy.data?.item?.tot_paid_amount }));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

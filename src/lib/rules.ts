@@ -403,7 +403,9 @@ export function parseSheetDate(raw: unknown): Date | null {
     const n = Number(raw);
     // Excel serial: days since 1899-12-30. 20k..60k ≈ years 1954..2064.
     if (Number.isFinite(n) && n > 20000 && n < 60000) {
-      return new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86_400_000);
+      // trainer-pay (reviewer): FLOOR, not round - a date-time cell (46130.75 = 6 pm) is that day, not the next.
+      // The epsilon keeps a float-noise whole day (46130.9999999) on its own date.
+      return new Date(Date.UTC(1899, 11, 30) + Math.floor(n + 1e-6) * 86_400_000);
     }
   }
   const s = String(raw).trim();
@@ -4729,6 +4731,76 @@ function stampDate(d?: Date | string): Date {
   return on;
 }
 
+// ---- trainer-pay #5/#6 (goal-00, 2026-12-09) ------------------------------------------------------------------------
+// #5: the TOT payment's amount / payer / mode, given when the stage moves to "TOT Payment Done". All optional (the stage
+// importer and old moves carry none); whatever IS given must be real.
+export function totPaymentFromPayload(payload: Record<string, unknown> | undefined): { amount?: number; by?: string; mode?: string } {
+  const out: { amount?: number; by?: string; mode?: string } = {};
+  const a = payload?.tot_paid_amount;
+  if (a !== undefined && a !== null && a !== "") {
+    const n = typeof a === "number" ? a : typeof a === "string" && a.trim() !== "" ? Number(a) : NaN;
+    if (!Number.isFinite(n) || n <= 0 || n > 10_000_000) throw new HttpError(400, "The amount paid for the TOT must be a number above 0.");
+    out.amount = Math.round(n * 100) / 100;
+  }
+  const b = payload?.tot_paid_by;
+  if (b !== undefined && b !== null && b !== "") {
+    if (typeof b !== "string") throw new HttpError(400, "Who paid must be text (a name).");
+    const s = b.trim().replace(/\s+/g, " ");
+    if (s.length > 120) throw new HttpError(400, "Keep who paid under 120 characters.");
+    if (s) out.by = s;
+  }
+  const m = payload?.tot_paid_mode;
+  if (m !== undefined && m !== null && m !== "") {
+    if (!(COST_PAYMENT_MODE as readonly string[]).includes(String(m))) throw new HttpError(400, `Payment mode must be one of: ${COST_PAYMENT_MODE.join(", ")}.`);
+    out.mode = String(m);
+  }
+  return out;
+}
+
+// #6: one payment of one of the three configured types. Same words for the single form and every import row.
+export type CleanTrainerPayment = { type: string; amount: number; paid_on: Date; paid_by: string; mode: string; reference?: string };
+export function validateTrainerPayment(input: Record<string, unknown>, types: string[]): CleanTrainerPayment {
+  const type = typeof input.type === "string" ? input.type.trim() : "";
+  const hit = types.find((x) => x.toLowerCase() === type.toLowerCase());
+  if (!hit) throw new HttpError(400, `Payment type must be one of: ${types.join(", ")}.`);
+  const a = input.amount;
+  const n = typeof a === "number" ? a : typeof a === "string" && a.trim() !== "" ? Number(a.replace(/,/g, "")) : NaN;
+  if (!Number.isFinite(n) || n <= 0 || n > 10_000_000) throw new HttpError(400, "Amount must be a number above 0.");
+  const d = parseSheetDate(input.paid_on);
+  if (!d) throw new HttpError(400, "Paid on must be a real date (YYYY-MM-DD or DD-MM-YYYY).");
+  if (d.toISOString().slice(0, 10) > istDayOf()) throw new HttpError(400, "Paid on cannot be a future date.");
+  const by = typeof input.paid_by === "string" ? input.paid_by.trim().replace(/\s+/g, " ") : "";
+  if (!by) throw new HttpError(400, "Say who paid (a name).");
+  if (by.length > 120) throw new HttpError(400, "Keep who paid under 120 characters.");
+  const mode = String(input.mode ?? "").trim();
+  const modeHit = (COST_PAYMENT_MODE as readonly string[]).find((x) => x.toLowerCase() === mode.toLowerCase());
+  if (!modeHit) throw new HttpError(400, `Payment mode must be one of: ${COST_PAYMENT_MODE.join(", ")}.`);
+  const ref = input.reference === undefined || input.reference === null ? "" : String(input.reference).trim();
+  if (ref.length > 120) throw new HttpError(400, "Keep the reference under 120 characters.");
+  return { type: hit, amount: Math.round(n * 100) / 100, paid_on: d, paid_by: by, mode: modeHit, ...(ref ? { reference: ref } : {}) };
+}
+
+// The same payment twice (re-imported sheet, double click): same type, amount, day and reference.
+export function trainerPaymentKey(p: { type?: unknown; amount?: unknown; paid_on?: unknown; reference?: unknown }): string {
+  const day = p.paid_on ? new Date(p.paid_on as any).toISOString().slice(0, 10) : "";
+  return [String(p.type ?? "").toLowerCase(), Number(p.amount ?? 0).toFixed(2), day, String(p.reference ?? "").trim().toLowerCase()].join("|");
+}
+
+// Per type (every configured type present, 0 when none) and overall. A payment under a type that has since been
+// renamed still counts in the total, and is listed under its own old name.
+export function trainerPaymentTotals(payments: { type?: unknown; amount?: unknown }[] | undefined, types: string[]) {
+  const by_type: Record<string, number> = Object.fromEntries(types.map((x) => [x, 0]));
+  let total = 0;
+  for (const p of payments ?? []) {
+    const amt = Number(p.amount ?? 0);
+    if (!Number.isFinite(amt)) continue;
+    const k = String(p.type ?? "");
+    by_type[k] = Math.round(((by_type[k] ?? 0) + amt) * 100) / 100;
+    total = Math.round((total + amt) * 100) / 100;
+  }
+  return { by_type, total };
+}
+
 export async function transitionTrainer(
   trainerId: string,
   target: string,
@@ -4750,6 +4822,14 @@ export async function transitionTrainer(
   if (target === "Dropped" && from === "Certified" && !(TRAINER_UNAVAILABLE_REASON as readonly string[]).includes(String(leaveReason ?? ""))) {
     throw new HttpError(400, `${tName} is a trained (Certified) trainer. Say why they are leaving: ${TRAINER_UNAVAILABLE_REASON.join(", ")}.`);
   }
+  // trainer-pay #5 (reviewer): checked before the bypass branch too - a bypass skips gates, not the check that
+  // an amount is a number. Junk is a 400 and nothing on the trainer moves, on either path.
+  const totPay: ReturnType<typeof totPaymentFromPayload> = target === "TOT Payment Done" ? totPaymentFromPayload(opts.payload) : {};
+  const applyTotPay = () => {
+    if (totPay.amount !== undefined) t.tot_paid_amount = totPay.amount;
+    if (totPay.by !== undefined) t.tot_paid_by = totPay.by;
+    if (totPay.mode !== undefined) t.tot_paid_mode = totPay.mode as any;
+  };
 
   // Rule T8 (Umesh 15/08): a pipeline.bypass holder may set ANY status directly — the
   // use-case is a trainer who already works with us (batch live or done) whose paperwork
@@ -4769,6 +4849,7 @@ export async function transitionTrainer(
     }
     if (target === "Dropped") { t.dropped_from_stage = from; t.dropped_reason = opts.reason; t.active = false; if (from === "Certified") t.unavailable_reason = leaveReason; }
     if (from === "Dropped") { t.dropped_reason = undefined; t.active = true; t.unavailable_reason = null; }
+    if (target === "TOT Payment Done") applyTotPay();
     t.pipeline_status = target as any;
     t.pipeline_note = `BYPASS by ${opts.actorName ?? "admin"}: ${from} → ${target}${opts.reason ? ` (${opts.reason})` : ""}`;
     await t.save();
@@ -4810,8 +4891,10 @@ export async function transitionTrainer(
       t.nsdc_remarks = opts.remarks;
       break;
     case "TOT Payment Done": {
+      // trainer-pay #5: what was paid, by whom, how - checked before anything on the trainer changes
       t.paid_on = when;
       if (opts.payload?.payment_reference) t.payment_reference = String(opts.payload.payment_reference);
+      applyTotPay();
       // "har stage pe cost capture karni hai" — the ₹3250 eligibility fee is a real per-trainer
       // spend, and recording it only on the trainer kept it out of the cost model entirely. One
       // CostEntry per trainer, booked by whoever moved the stage; guarded against doubles so a
@@ -4830,7 +4913,7 @@ export async function transitionTrainer(
             trainer: t._id,
             location: t.nominated_for_location || undefined,
             category: cat._id,
-            amount: t.eligibility_payment_amount ?? 3250,
+            amount: t.tot_paid_amount ?? t.eligibility_payment_amount ?? 3250, // trainer-pay #5: what was actually paid
             note: `NSDC eligibility payment for ${tName}${t.payment_reference ? ` (ref ${t.payment_reference})` : ""}`,
             entered_by: opts.actor,
           });

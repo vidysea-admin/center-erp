@@ -19,7 +19,7 @@ import { emailError, canonicalEmail, canonicalPhone, phoneError } from "@/lib/va
 // without trainers.manage, which is most of the people who actually create batches.
 // One list, imported by the item route rather than copied into it — the two had already drifted
 // apart once, and a mask that is right in one place and wrong in the other is worse than no mask.
-const SENSITIVE_FIELDS = ["day_rate", "compensation_type", "compensation_fixed", "source", "qualification", "industry_experience_years", "teaching_experience_years", "nsdc_remarks", "eligibility_payment_amount", "payment_reference", "tot_certificate_no", "pipeline_note", "incentive_note"];
+const SENSITIVE_FIELDS = ["day_rate", "compensation_type", "compensation_fixed", "source", "qualification", "industry_experience_years", "teaching_experience_years", "nsdc_remarks", "eligibility_payment_amount", "payment_reference", "tot_paid_amount", "tot_paid_by", "tot_paid_mode", "payments", "payment_totals", "tot_certificate_no", "pipeline_note", "incentive_note"];
 
 export function maskTrainerSecrets(items: any[], canManage: boolean) {
   if (canManage) return items;

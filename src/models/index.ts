@@ -649,6 +649,25 @@ const TrainerSchema = new Schema({
   eligibility_payment_amount: { type: Number, default: 3250 },
   paid_on: Date,
   payment_reference: String,
+  // trainer-pay #5 (goal-00, 2026-12-09): what was actually paid when the stage moved to TOT Payment Done, who paid it
+  // and how. Optional on the move (old records and the stage importer carry none); validated in transitionTrainer.
+  tot_paid_amount: Number,
+  tot_paid_by: String,
+  tot_paid_mode: { type: String, enum: COST_PAYMENT_MODE },
+  // trainer-pay #6: payments of the three configurable types (Defaults.trainer_pay_types), entered one by one or
+  // loaded in bulk from past records (source "import"). A record on the trainer, NOT a cost entry [ASSUMPTION: the
+  // TOT fee already books its own CostEntry; booking these too could count money twice until Shubhi says how].
+  payments: [new Schema({
+    type: { type: String, required: true },
+    amount: { type: Number, required: true, min: 0.01 },
+    paid_on: { type: Date, required: true },
+    paid_by: { type: String, required: true },
+    mode: { type: String, enum: COST_PAYMENT_MODE, required: true },
+    reference: String,
+    source: { type: String, enum: ["manual", "import"], default: "manual" },
+    entered_by: { type: Schema.Types.ObjectId, ref: "User" },
+    entered_at: { type: Date, default: Date.now },
+  })],
   tot_scheduled_on: Date,
   tot_done_on: Date,
   tot_certificate_no: String,
@@ -1989,6 +2008,8 @@ const DefaultsSchema = new Schema({
   // fixed-heads (goal-00, 2026-12-09): may a cost form name a NEW head ("Others (add a new head)")? Default ON = today's
   // behaviour (QA-1977 / Q-1006a). OFF: heads come only from Admin > Master Lists > Cost Categories.
   cost_head_typing: { type: Boolean, default: true },
+  // trainer-pay #6: the three trainer payment types, comma-separated. Placeholders until Shubhi names them.
+  trainer_pay_types: { type: String, default: "Type 1 - to confirm (Shubhi), Type 2 - to confirm (Shubhi), Type 3 - to confirm (Shubhi)" },
   // erp06: the dates the Target vs actual report reads (Manish's fortnightly line), as "YYYY-MM-DD,YYYY-MM-DD".
   // A STRING for the same reason as digest_recipients: getDefaults() merges only number/string/boolean fields.
   report_checkpoints: { type: String, default: "" },

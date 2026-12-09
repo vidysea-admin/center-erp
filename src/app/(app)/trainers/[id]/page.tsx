@@ -9,6 +9,8 @@ import { BackLink, Btn, Chip, DataTable, Drawer, ErrorBanner, Field, Section, Ta
 import { Activity } from "@/components/activity";
 import { uploadWithRetry } from "@/lib/upload";
 import { TRAINER_UNAVAILABLE_REASON } from "@/lib/person";
+// Same list as the Costs screens (COST_PAYMENT_MODE in models); the server refuses anything else.
+const PAY_MODES = ["Cash", "Bank transfer", "UPI", "Cheque", "Card", "Adjustment", "Other"];
 
 // Trainer detail (2026-08-12). The list + drawer had nowhere to show the hiring journey Manish
 // described, so this is the host surface for it: where the stage is moved, documents are
@@ -68,6 +70,23 @@ export default function TrainerDetail({ params }: { params: Promise<{ id: string
   const [move, setMove] = useState<any>(null);   // the transition drawer
   const [docDrawer, setDocDrawer] = useState(false);
   const [busy, setBusy] = useState(false);
+  // trainer-pay #6: the add-a-payment form on the Payments section (null = closed).
+  const [pay, setPay] = useState<any>(null);
+  const [payErr, setPayErr] = useState("");
+  async function addPayment() {
+    if (!pay || busy) return;
+    setBusy(true); setPayErr("");
+    try {
+      await api(`/api/trainers/${id}/payments`, { method: "POST", json: { ...pay, amount: pay.amount === "" ? undefined : Number(pay.amount) } });
+      setPay(null); await load();
+    } catch (e: any) { setPayErr(e.message); } finally { setBusy(false); }
+  }
+  async function removePayment(pid: string) {
+    if (busy || !confirm("Remove this payment from the trainer? The activity log keeps a record of it.")) return;
+    setBusy(true); setPayErr("");
+    try { await api(`/api/trainers/${id}/payments/${pid}`, { method: "DELETE" }); await load(); }
+    catch (e: any) { setPayErr(e.message); } finally { setBusy(false); }
+  }
   // F-A1 (2026-08-13): the nomination TARGET (which centre × job role this trainer is being
   // hired FOR) finally gets an input. Rule T3 requires both before "Documents Completed", and
   // the readiness engine counts trainers by exactly this pair — yet no screen could set it.
@@ -187,7 +206,7 @@ export default function TrainerDetail({ params }: { params: Promise<{ id: string
           reason: move.reason || undefined,
           remarks: move.remarks || undefined,
           date: move.date || undefined,
-          payload: { tr_id: move.tr_id || undefined, tot_certificate_no: move.tot_certificate_no || undefined, payment_reference: move.payment_reference || undefined, unavailable_reason: move.unavailable_reason || undefined },
+          payload: { tr_id: move.tr_id || undefined, tot_certificate_no: move.tot_certificate_no || undefined, payment_reference: move.payment_reference || undefined, tot_paid_amount: move.target === "TOT Payment Done" && move.tot_paid_amount !== "" && move.tot_paid_amount != null ? Number(move.tot_paid_amount) : undefined, tot_paid_by: move.target === "TOT Payment Done" ? (move.tot_paid_by || undefined) : undefined, tot_paid_mode: move.target === "TOT Payment Done" ? (move.tot_paid_mode || undefined) : undefined, unavailable_reason: move.unavailable_reason || undefined },
         },
       });
       setMove(null); await load();
@@ -440,13 +459,85 @@ export default function TrainerDetail({ params }: { params: Promise<{ id: string
               <dt className="text-gray-500">Sent to NSDC</dt><dd>{fmt(t.nsdc_submitted_on)}</dd>
               <dt className="text-gray-500">NSDC result</dt><dd>{fmt(t.nsdc_result_on)}</dd>
               <dt className="text-gray-500">Eligibility payment</dt>
-              <dd>{t.paid_on ? `₹${t.eligibility_payment_amount ?? 3250} on ${fmt(t.paid_on)}` : "—"}</dd>
+              <dd>{t.paid_on ? `₹${t.tot_paid_amount ?? t.eligibility_payment_amount ?? 3250} on ${fmt(t.paid_on)}${t.tot_paid_by ? ` by ${t.tot_paid_by}` : ""}${t.tot_paid_mode ? ` (${t.tot_paid_mode})` : ""}` : "—"}</dd>
               <dt className="text-gray-500">TOT scheduled</dt><dd>{fmt(t.tot_scheduled_on)}</dd>
               <dt className="text-gray-500">TOT completed</dt><dd>{fmt(t.tot_done_on)}</dd>
               <dt className="text-gray-500">TR ID</dt><dd>{t.tr_id || "—"}</dd>
             </dl>
             )}
           </Section>
+          {/* trainer-pay #5/#6: what this trainer has been paid. Drawn only when the server sent the totals, which
+              it does only for someone holding trainers.manage - pay is masked for everyone else. */}
+          {t.payment_totals && (
+            <Section title="Payments" actions={pay ? null : (
+              <Btn small kind="ghost" onClick={() => { setPayErr(""); setPay({ type: t.payment_types?.[0] ?? "", amount: "", paid_on: istTodayInput(), paid_by: "", mode: "", reference: "" }); }}>Add payment</Btn>
+            )}>
+              <div data-testid="trainer-payments" className="space-y-3 text-sm">
+                <p className="text-gray-700">
+                  TOT eligibility payment: {t.paid_on
+                    ? `₹${t.tot_paid_amount ?? t.eligibility_payment_amount ?? 3250} on ${fmt(t.paid_on)}${t.tot_paid_by ? ` by ${t.tot_paid_by}` : ""}${t.tot_paid_mode ? ` (${t.tot_paid_mode})` : ""}`
+                    : "not paid yet"}. It is recorded with the hiring journey and is not part of the totals below.
+                </p>
+                <table className="w-full text-left">
+                  <thead><tr className="text-gray-500"><th className="py-1 font-normal">Cost type</th><th className="py-1 text-right font-normal">Total paid</th></tr></thead>
+                  <tbody>
+                    {/* every key of by_type: the three current types first, then any name a payment was filed under
+                        before a rename - so the rows always add up to the Total line */}
+                    {Object.keys(t.payment_totals.by_type ?? {}).map((ty: string) => (
+                      <tr key={ty} className="border-t"><td className="py-1">{ty}{(t.payment_types ?? []).includes(ty) ? "" : " (former type name)"}</td><td className="py-1 text-right">₹{(t.payment_totals.by_type?.[ty] ?? 0).toLocaleString("en-IN")}</td></tr>
+                    ))}
+                    <tr className="border-t font-semibold"><td className="py-1">Total</td><td data-testid="trainer-payments-total" className="py-1 text-right">₹{(t.payment_totals.total ?? 0).toLocaleString("en-IN")}</td></tr>
+                  </tbody>
+                </table>
+                {(t.payments ?? []).length > 0 && (
+                  <table className="w-full text-left text-xs">
+                    <thead><tr className="text-gray-500"><th className="py-1 font-normal">Date</th><th className="font-normal">Type</th><th className="text-right font-normal">Amount</th><th className="font-normal">Paid by</th><th className="font-normal">Mode</th><th className="font-normal">Reference</th><th /></tr></thead>
+                    <tbody>
+                      {[...t.payments].sort((a: any, b: any) => String(b.paid_on).localeCompare(String(a.paid_on))).map((p: any) => (
+                        <tr key={p._id} className="border-t">
+                          <td className="py-1">{fmt(p.paid_on)}</td><td>{p.type}</td><td className="text-right">₹{Number(p.amount).toLocaleString("en-IN")}</td>
+                          <td>{p.paid_by}</td><td>{p.mode || "—"}</td><td>{p.reference || "—"}{p.source === "import" ? " (imported)" : ""}</td>
+                          <td className="text-right"><button type="button" className="text-red-700 underline" disabled={busy} onClick={() => removePayment(p._id)}>Remove</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {payErr && <ErrorBanner msg={payErr} onDismiss={() => setPayErr("")} />}
+                {pay && (
+                  <div className="grid grid-cols-2 gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3">
+                    <Field label="Cost type" required>
+                      <select data-testid="pay-type" className={inputCls} value={pay.type} onChange={(e) => setPay({ ...pay, type: e.target.value })}>
+                        {(t.payment_types ?? []).map((ty: string) => <option key={ty}>{ty}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Amount (₹)" required>
+                      <input data-testid="pay-amount" type="number" min="0" className={inputCls} value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} />
+                    </Field>
+                    <Field label="Paid on" required>
+                      <input type="date" max={istTodayInput()} className={inputCls} value={pay.paid_on} onChange={(e) => setPay({ ...pay, paid_on: e.target.value })} />
+                    </Field>
+                    <Field label="Who paid" required>
+                      <input data-testid="pay-by" className={inputCls} value={pay.paid_by} onChange={(e) => setPay({ ...pay, paid_by: e.target.value })} />
+                    </Field>
+                    <Field label="Payment mode" required>
+                      <select data-testid="pay-mode" className={inputCls} value={pay.mode} onChange={(e) => setPay({ ...pay, mode: e.target.value })}>
+                        <option value="">—</option>
+                        {PAY_MODES.map((m) => <option key={m}>{m}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Reference">
+                      <input className={inputCls} value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} />
+                    </Field>
+                    <div className="col-span-2 flex gap-2">
+                      <Btn small onClick={addPayment} disabled={busy}>{busy ? "Saving…" : "Save payment"}</Btn>
+                      <Btn small kind="ghost" onClick={() => setPay(null)}>Cancel</Btn>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </Section>
+          )}
         </div>
       )}
 
@@ -554,7 +645,25 @@ export default function TrainerDetail({ params }: { params: Promise<{ id: string
             </>
           )}
           {move.target === "TOT Payment Done" && (
-            <Field label="Payment reference"><input className={inputCls} value={move.payment_reference ?? ""} onChange={(e) => setMove({ ...move, payment_reference: e.target.value })} /></Field>
+            <>
+              {/* trainer-pay #5: what was actually paid, by whom and how - kept on the trainer. Blank amount = the
+                  eligibility amount on the card (else 3250), which is also what the cost entry records. */}
+              <Field label="Amount paid (₹)">
+                <input data-testid="tot-paid-amount" type="number" min="0" className={inputCls}
+                  placeholder={String(t.eligibility_payment_amount ?? 3250)}
+                  value={move.tot_paid_amount ?? ""} onChange={(e) => setMove({ ...move, tot_paid_amount: e.target.value })} />
+              </Field>
+              <Field label="Who paid">
+                <input data-testid="tot-paid-by" className={inputCls} value={move.tot_paid_by ?? ""} onChange={(e) => setMove({ ...move, tot_paid_by: e.target.value })} />
+              </Field>
+              <Field label="Payment mode">
+                <select data-testid="tot-paid-mode" className={inputCls} value={move.tot_paid_mode ?? ""} onChange={(e) => setMove({ ...move, tot_paid_mode: e.target.value })}>
+                  <option value="">—</option>
+                  {PAY_MODES.map((m) => <option key={m}>{m}</option>)}
+                </select>
+              </Field>
+              <Field label="Payment reference"><input className={inputCls} value={move.payment_reference ?? ""} onChange={(e) => setMove({ ...move, payment_reference: e.target.value })} /></Field>
+            </>
           )}
           {move.target === "Dropped" && (
             <Field label="Reason" required><input className={inputCls} value={move.reason ?? ""} onChange={(e) => setMove({ ...move, reason: e.target.value })} /></Field>

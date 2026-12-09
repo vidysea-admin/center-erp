@@ -1596,6 +1596,10 @@ function DefaultsTab({ error, setError }: any) {
   const [digestBusy, setDigestBusy] = useState(false);
   const [typingBusy, setTypingBusy] = useState(false);
   const [typingMsg, setTypingMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // trainer-pay #6: the three trainer cost-type names save from their own button (a half-typed list must not fail
+  // an unrelated section Save with its 400, same reasoning as the report checkpoints).
+  const [payTypesBusy, setPayTypesBusy] = useState(false);
+  const [payTypesMsg, setPayTypesMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [digestMsg, setDigestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [savedDigestOnly, setSavedDigestOnly] = useState(false);
   const [sectionSaving, setSectionSaving] = useState(false);
@@ -1616,7 +1620,7 @@ function DefaultsTab({ error, setError }: any) {
     setError(""); setDigestMsg(null); setSectionSaving(true);
     try {
       // fixed-heads: cost_head_typing saves itself too (reviewer: a stale copy here re-opened the switch silently)
-      const { digest_enabled: _switchSavesItself, cost_head_typing: _typingSavesItself, report_checkpoints: typedCheckpoints, ...rest } = form;
+      const { digest_enabled: _switchSavesItself, cost_head_typing: _typingSavesItself, trainer_pay_types: _payTypesSaveThemselves, report_checkpoints: typedCheckpoints, ...rest } = form;
       const body = withCheckpoints ? { ...rest, report_checkpoints: typedCheckpoints } : rest;
       await api("/api/defaults", { method: "PUT", json: body });
       const d = await api("/api/defaults");
@@ -1845,6 +1849,27 @@ function DefaultsTab({ error, setError }: any) {
               {typingMsg && <span data-testid="cost-head-typing-msg" className={"block text-xs " + (typingMsg.ok ? "text-green-700" : "text-red-700")}>{typingMsg.text}</span>}
             </span>
           </label>
+          {/* trainer-pay #6 (goal-00, 2026-12-09): the names of the three trainer cost types, comma-separated. The
+              defaults are placeholders until Shubhi confirms the real names. Exactly three, all different. */}
+          <div className="space-y-1 text-sm">
+            <span className="font-medium">Trainer cost types (exactly three, separated by commas)</span>
+            <div className="flex flex-wrap gap-2">
+              <input data-testid="trainer-pay-types" className={inputCls + " min-w-[20rem] flex-1"} value={form.trainer_pay_types ?? ""}
+                onChange={(e) => { setPayTypesMsg(null); setForm({ ...form, trainer_pay_types: e.target.value }); }} />
+              <Btn small kind="ghost" disabled={payTypesBusy} onClick={async () => {
+                setPayTypesBusy(true); setPayTypesMsg(null);
+                try {
+                  await api("/api/defaults", { method: "PUT", json: { trainer_pay_types: form.trainer_pay_types ?? "" } });
+                  const d = await api("/api/defaults");
+                  setForm((f: any) => ({ ...f, trainer_pay_types: d?.item?.trainer_pay_types ?? f.trainer_pay_types }));
+                  setPayTypesMsg({ ok: true, text: "Saved." });
+                } catch (err: any) { setPayTypesMsg({ ok: false, text: err.message }); }
+                finally { setPayTypesBusy(false); }
+              }}>Save cost types</Btn>
+            </div>
+            <span className="block text-xs text-gray-500">Used on each trainer&apos;s Payments section and in the past-payments import. Renaming a type does not change payments already recorded under the old name.</span>
+            {payTypesMsg && <span data-testid="trainer-pay-types-msg" className={"block text-xs " + (payTypesMsg.ok ? "text-green-700" : "text-red-700")}>{payTypesMsg.text}</span>}
+          </div>
           {/* -357 (Manish 2026-12-03): on/off for the 22:00 digest. Off stops only the scheduled mail. */}
           <div className="flex items-start gap-3 text-sm">
             <button type="button" role="switch" aria-checked={digestOn} aria-label="Send the daily digest at 22:00 IST" data-testid="digest-enabled-toggle"

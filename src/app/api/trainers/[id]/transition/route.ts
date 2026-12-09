@@ -34,6 +34,13 @@ export const POST = apiHandler(async (req: NextRequest, ctx: { params: Promise<{
     oldValue: undefined,
     actor: user.id,
   });
+  // trainer-pay #5 (reviewer): what was paid, by whom and how goes in the activity log too, not only on the record.
+  if (before === "TOT Payment Done" && ((t as any).tot_paid_amount != null || (t as any).tot_paid_by || (t as any).tot_paid_mode)) {
+    await audit({
+      entity: "Trainer", entityId: t._id, field: "tot_payment", oldValue: undefined, actor: user.id,
+      newValue: { amount: (t as any).tot_paid_amount ?? null, paid_by: (t as any).tot_paid_by ?? null, mode: (t as any).tot_paid_mode ?? null },
+    });
+  }
 
   return NextResponse.json({ item: t });
 });

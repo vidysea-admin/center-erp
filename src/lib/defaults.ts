@@ -77,6 +77,8 @@ export type AppDefaults = {
   // fixed-heads (goal-00, 2026-12-09): ON (default) = a cost form may name a new head, as today; OFF = a cost can only
   // be filed under a head already in Admin > Master Lists > Cost Categories (the server refuses new_subhead).
   cost_head_typing: boolean;
+  // trainer-pay #6 (goal-00, 2026-12-09): exactly three trainer payment types, comma-separated (parsePayTypes).
+  trainer_pay_types: string;
   // erp06: checkpoint dates for the Target vs actual certified report, "YYYY-MM-DD" comma-separated, sorted.
   report_checkpoints: string;
 };
@@ -84,6 +86,16 @@ export type AppDefaults = {
 // erp06: the one reader of a checkpoint list, used by the Defaults door (to refuse and normalise) and by the
 // report (to read). Accepts commas, semicolons, spaces and newlines between dates; returns them sorted and
 // de-duplicated, or the first token that is not a real calendar date.
+// trainer-pay #6: the three payment type names. Placeholders until Shubhi names them (goal-00: "to confirm (Shubhi)").
+export const TRAINER_PAY_TYPES_DEFAULT = "Type 1 - to confirm (Shubhi), Type 2 - to confirm (Shubhi), Type 3 - to confirm (Shubhi)";
+export function parsePayTypes(raw: unknown): { types: string[]; problem?: string } {
+  const types = String(raw ?? "").split(",").map((s) => s.trim().replace(/\s+/g, " ")).filter(Boolean);
+  if (types.length !== 3) return { types, problem: `Give exactly three payment type names, separated by commas (got ${types.length}).` };
+  if (types.some((t) => t.length > 60)) return { types, problem: "Keep each payment type name under 60 characters." };
+  if (new Set(types.map((t) => t.toLowerCase())).size !== 3) return { types, problem: "The three payment type names must be different." };
+  return { types };
+}
+
 export function parseCheckpoints(raw: string): { dates: string[]; bad?: string } {
   const out = new Set<string>();
   for (const tok of String(raw ?? "").split(/[\s,;]+/).filter(Boolean)) {
@@ -146,6 +158,7 @@ export const DEFAULT_VALUES: AppDefaults = {
   digest_only_approval_mails: false,
   digest_enabled: true,
   cost_head_typing: true,
+  trainer_pay_types: TRAINER_PAY_TYPES_DEFAULT,
   report_checkpoints: "",
 };
 

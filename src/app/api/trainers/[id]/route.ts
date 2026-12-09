@@ -5,7 +5,8 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireEdit, HttpError, assertLocationInScope, isScoped } from "@/lib/authz";
 import { Batch, Trainer, TrainerDocument } from "@/models";
 import { hasPermission, requirePerm } from "@/lib/permissions";
-import { applyTrainerUnavailableReason, assertLocationOperational, assertTrainerDocDeleteInScope, assertTrainerDocInScope, TRAINER_FLOW } from "@/lib/rules";
+import { applyTrainerUnavailableReason, assertLocationOperational, assertTrainerDocDeleteInScope, assertTrainerDocInScope, TRAINER_FLOW, trainerPaymentTotals } from "@/lib/rules";
+import { getDefaults, parsePayTypes } from "@/lib/defaults";
 import { audit } from "@/lib/audit";
 import { emailError, canonicalEmail, canonicalPhone, phoneError } from "@/lib/validate";
 import { maskTrainerSecrets } from "../route";
@@ -18,7 +19,11 @@ export const { GET, PATCH } = itemRoutes({
   // ITEM too — a scoped user could read and PATCH any trainer by id before this.
   scopeAssert: (user, item) => assertTrainerDocInScope(user, item),
   async mapItems(items, user) {
-    const masked = await maskTrainerSecrets(items, await hasPermission(user, "trainers.manage"));
+    const canManage = await hasPermission(user, "trainers.manage");
+    // trainer-pay #6: per-type and overall totals of the trainer's payments, for those who may see pay
+    const types = canManage ? parsePayTypes((await getDefaults()).trainer_pay_types).types : [];
+    const withTotals = canManage ? items.map((t: any) => ({ ...t, payment_totals: trainerPaymentTotals(t.payments, types), payment_types: types })) : items;
+    const masked = await maskTrainerSecrets(withTotals, canManage);
     // QA-111 (15/08): the Move drawer offered all 11 stages and let the server refuse the
     // pick — a dead-end that even demanded a TR ID first. The edge table is the single
     // source of truth; hand the UI exactly the moves the machine will accept.

@@ -3,7 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireEdit, requireRole, readJson, HttpError } from "@/lib/authz";
 import { hasPermission, requirePerm } from "@/lib/permissions";
 import { Defaults } from "@/models";
-import { getDefaults, parseCheckpoints } from "@/lib/defaults";
+import { getDefaults, parseCheckpoints, parsePayTypes } from "@/lib/defaults";
 import { audit } from "@/lib/audit";
 import { FEE_CAPTURE_UI_EXISTS } from "@/lib/fee-capture";
 import { parseEntries, resolveRecipients, isDeliverable, validateRecipientList, newTypedAddresses, PROBLEM_USER_GONE } from "@/lib/daily-digest";
@@ -50,6 +50,13 @@ export const PUT = apiHandler(async (req: NextRequest) => {
   }
   if (body.cost_head_typing !== undefined && typeof body.cost_head_typing !== "boolean") {
     throw new HttpError(400, "cost_head_typing must be a boolean.");
+  }
+  // trainer-pay #6: exactly three distinct names, stored normalised ("A, B, C")
+  if (body.trainer_pay_types !== undefined) {
+    if (typeof body.trainer_pay_types !== "string") throw new HttpError(400, "trainer_pay_types must be text: three names separated by commas.");
+    const pt = parsePayTypes(body.trainer_pay_types);
+    if (pt.problem) throw new HttpError(400, pt.problem);
+    body.trainer_pay_types = pt.types.join(", ");
   }
   // erp06: the Target vs actual checkpoints - real calendar dates only, stored sorted and de-duplicated.
   if (body.report_checkpoints !== undefined) {
@@ -147,6 +154,8 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     "digest_enabled",
     // fixed-heads: may a cost form name a new head (default ON)
     "cost_head_typing",
+    // trainer-pay #6: the three trainer payment type names (validated above)
+    "trainer_pay_types",
     // erp06: Target vs actual checkpoints (validated and normalised above)
     "report_checkpoints",
   ]) {

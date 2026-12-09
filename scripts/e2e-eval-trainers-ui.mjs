@@ -251,4 +251,106 @@ ok("[avg] nomination can be cleared again (wrong pick is reversible)", nomCleare
   await req(admin, "PATCH", `/api/users/${mkHolder.data.item?._id}`, { active: false });
 }
 
+// trainer-pay #5/#6 (goal-00, 2026-12-09): the screens. A Payments section on the trainer page for someone holding
+// trainers.manage (add a payment, see the totals move), nothing of it for a Center Manager without that right (API
+// masked too), and the past-payments import on the list page previewing a FAKE sheet without writing anything.
+{
+  const S2 = stamp("TPU");
+  const PW = "CiOnly@123";
+  const locs2 = (await req(admin, "GET", "/api/locations?limit=2000", undefined, 200)).data.items ?? [];
+  const jpr2 = locs2.find((l) => l.code === "JPR03");
+  const tp = (await req(admin, "POST", "/api/trainers", { name: "TEST-TPU " + S2, phone: phone("96"), skills: ["TPU"], home_location: jpr2?._id }, 201)).data.item;
+  // A Center Manager HOLDS trainers.manage by default (the Operations-like 9), so they rightly see pay. The persona
+  // without it is a throwaway Center Manager at the same centre with that one right revoked.
+  const noPayEm = `zzcheck.nopay.${S2}@vidysea-test.local`;
+  const mkNoPay = await req(admin, "POST", "/api/users", { name: "TPU no-pay CM", email: noPayEm, password: PW, role: "Center Manager", location_scope: [jpr2?._id], can_edit: true, revoked_permissions: ["trainers.manage"] });
+  const cmCk = await login(noPayEm, PW);
+  ok("TPU [precondition] a throwaway Center Manager without trainers.manage exists and signs in", !!cmCk, `create ${mkNoPay.status}`);
+  // give the trainer a payment first, so "absent" means masked and not merely empty
+  const tpTypes = (await req(admin, "GET", `/api/trainers/${tp._id}`)).data?.item?.payment_types ?? [];
+  await req(admin, "POST", `/api/trainers/${tp._id}/payments`, { type: tpTypes[0], amount: 700, paid_on: "2026-11-01", paid_by: "Masking (fake)", mode: "UPI", reference: "FAKE-TPU-mask" }, 201);
+  const cmView = (await req(cmCk, "GET", `/api/trainers/${tp._id}`)).data?.item ?? {};
+  const cmRow = ((await req(cmCk, "GET", `/api/trainers?q=${encodeURIComponent(tp.phone)}&limit=5`)).data?.items ?? []).find((x) => x._id === tp._id) ?? {};
+  ok("TPU0 a Center Manager with trainers.manage revoked gets no pay fields from the API, item or list (payments, totals, TOT paid)",
+    cmView._id && cmView.payment_totals === undefined && cmView.payments === undefined && cmView.tot_paid_amount === undefined
+      && cmRow._id && cmRow.payments === undefined && cmRow.payment_totals === undefined,
+    JSON.stringify({ id: cmView._id, t: cmView.payment_totals, p: cmView.payments, row: !!cmRow._id, rp: cmRow.payments }));
+  let browser = null;
+  try { const { chromium } = await import("playwright"); browser = await chromium.launch({ headless: true }); }
+  catch (e) { ok("TPU [precondition] chromium launches", false, String(e.message).slice(0, 160)); }
+  if (browser) {
+    const open = async (email, password) => {
+      const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(BASE, { waitUntil: "networkidle" });
+      const em = page.locator('input[type="email"], input[name="email"]').first();
+      if (await em.count()) {
+        await em.fill(email);
+        await page.locator('input[type="password"]').first().fill(password);
+        await page.locator('button[type="submit"]').first().click();
+        await page.waitForURL((u) => !/login/i.test(String(u)), { timeout: 30000 }).catch(() => {});
+      }
+      return { context, page };
+    };
+    try {
+      const { context, page } = await open("admin@vidysea.com", ADMIN_PW);
+      await page.goto(`${BASE}/trainers/${tp._id}`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("heading", { name: tp.name }).waitFor({ timeout: 30000 }).catch(() => {});
+      const section = page.getByTestId("trainer-payments");
+      const shown = await section.waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+      const before = shown ? (await page.getByTestId("trainer-payments-total").innerText()).trim() : "";
+      ok("TPU1 Admin sees the Payments section with three placeholder types and the ₹700 already paid",
+        shown && /₹700$/.test(before) && (await section.locator("table").first().getByText(/to confirm \(Shubhi\)/).count()) === 3, JSON.stringify({ shown, before }));
+      if (shown) {
+        await page.getByRole("button", { name: "Add payment" }).click();
+        await page.getByTestId("pay-amount").fill("1500");
+        await page.getByTestId("pay-by").fill("Vidysea office (fake)");
+        await page.getByTestId("pay-mode").selectOption("UPI");
+        await page.getByRole("button", { name: "Save payment" }).click();
+        const moved = await page.getByTestId("trainer-payments-total").filter({ hasText: "₹2,200" }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        const stored = (await req(admin, "GET", `/api/trainers/${tp._id}`)).data?.item ?? {};
+        ok("TPU2 adding a payment from the page stores it and the total on screen moves from ₹700 to ₹2,200",
+          moved && stored.payment_totals?.total === 2200 && (stored.payments ?? []).length === 2, JSON.stringify({ moved, total: stored.payment_totals?.total }));
+      }
+      // the list page: the import drawer previews a fake sheet and writes nothing
+      await page.goto(`${BASE}/trainers`, { waitUntil: "domcontentloaded" });
+      const impBtn = page.getByRole("button", { name: "Import past payments" });
+      const hasBtn = await impBtn.waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+      ok("TPU3 Admin sees 'Import past payments' on the trainers list", hasBtn);
+      if (hasBtn) {
+        await impBtn.click();
+        const types = (await req(admin, "GET", `/api/trainers/${tp._id}`)).data?.item?.payment_types ?? [];
+        const csv = `phone,tr_id,type,amount,paid_on,paid_by,mode,reference\n${tp.phone},,${types[0]},700,01/11/2026,Fake payer,UPI,FAKE-TPU-1\n0000000000,,${types[0]},700,01/11/2026,Fake payer,UPI,FAKE-TPU-2\n`;
+        await page.getByTestId("pay-import-file").setInputFiles({ name: "fake-payments.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+        await page.getByRole("button", { name: "Preview" }).click();
+        const sum = page.getByTestId("pay-import-summary");
+        const txt = await sum.waitFor({ timeout: 20000 }).then(() => sum.innerText()).catch(() => "");
+        const after = (await req(admin, "GET", `/api/trainers/${tp._id}`)).data?.item ?? {};
+        ok("TPU4 preview of a fake sheet: 1 ready, 1 error, and nothing written yet",
+          /Ready: 1\b/.test(txt) && /Errors: 1\b/.test(txt) && /Nothing has been written/.test(txt) && (after.payments ?? []).length === 2, JSON.stringify({ txt, n: (after.payments ?? []).length }));
+        const conf = page.getByRole("button", { name: /^Confirm: write 1 payment$/ });
+        if (await conf.count()) {
+          await conf.click();
+          const done = await sum.filter({ hasText: "Written: 1" }).waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+          const fin = (await req(admin, "GET", `/api/trainers/${tp._id}`)).data?.item ?? {};
+          ok("TPU5 Confirm writes the ready row: the trainer now totals ₹2,900", done && fin.payment_totals?.total === 2900, JSON.stringify({ done, total: fin.payment_totals?.total }));
+        } else ok("TPU5 Confirm button offered after a preview with a ready row", false);
+      }
+      await context.close();
+      const cm = await open(noPayEm, PW);
+      await cm.page.goto(`${BASE}/trainers/${tp._id}`, { waitUntil: "domcontentloaded" });
+      // Pre-existing (not this change): the page also reads the trainer's documents, which need trainers.manage, so
+      // this persona gets the page's refusal rather than the record. What matters here: no pay reaches the screen.
+      await cm.page.waitForLoadState("networkidle").catch(() => {});
+      await cm.page.waitForTimeout(800);
+      const cmBody = await cm.page.locator("body").innerText().catch(() => "");
+      ok("TPU6 that Center Manager's screen shows no Payments section and none of the trainer's pay",
+        cmBody.length > 0 && (await cm.page.getByTestId("trainer-payments").count()) === 0 && !/Masking \(fake\)|FAKE-TPU/.test(cmBody),
+        cmBody.slice(0, 160));
+      await cm.context.close();
+    } finally { await browser.close(); }
+  }
+  await req(admin, "PATCH", `/api/users/${mkNoPay.data?.item?._id}`, { active: false });
+}
+
 finish();

@@ -75,6 +75,22 @@ function TrainersInner() {
   const set = (k: string, v: unknown) => setForm((f: any) => ({ ...f, [k]: v }));
   const [invite, setInvite] = useState<any>(null);         // quick-invite drawer {form, link?}
   const [imp, setImp] = useState<any>(null);               // F-TRAINER-IMPORT drawer state
+  // trainer-pay #6: bulk load of past payments - {file?, res?, busy?} while the drawer is open. Pay is
+  // trainers.manage only (the server refuses anyone else), so the button follows that right.
+  const [payImp, setPayImp] = useState<any>(null);
+  const canPay = rightsLoaded && canRight("trainers.manage", "edit");
+  async function paymentImport(confirm: boolean) {
+    if (!payImp?.file) return;
+    setPayImp((x: any) => ({ ...x, busy: true, err: "" }));
+    try {
+      const fd = new FormData(); fd.append("file", payImp.file);
+      if (confirm) fd.append("confirm", "1");
+      const res = await fetch(`${BASE_PATH}/api/trainers/payments/import`, { method: "POST", body: fd });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error ?? "The file could not be read.");
+      setPayImp((x: any) => ({ ...x, busy: false, res: d }));
+    } catch (e: any) { setPayImp((x: any) => ({ ...x, busy: false, err: e.message })); }
+  }
   async function trainerImport(previewOnly: boolean) {
     if (!imp?.file) return;
     const fd = new FormData();
@@ -247,6 +263,7 @@ function TrainersInner() {
         <div className="flex flex-wrap gap-2">
           {/* CEO 13/08: "naam-email-phone dala, link bana, WhatsApp chala gaya — trainer khud bhare" */}
           <Btn kind="ghost" onClick={() => setImp({})}>Import (Excel)</Btn>
+          {canPay && <Btn kind="ghost" onClick={() => setPayImp({})}>Import past payments</Btn>}
           <Btn kind="ghost" onClick={() => setInvite({ form: {} })}>Quick add + send link</Btn>
           <Btn onClick={() => { setEdit(null); setForm({ max_concurrent_batches: 4, status: "Available", pipeline_status: "Fresh Lead" }); setDrawer(true); }}>Add Trainer</Btn>
         </div>
@@ -849,6 +866,48 @@ function TrainersInner() {
           <Field label="Note"><input className={inputCls} value={reqForm.note ?? ""} onChange={(e) => setReq("note", e.target.value)} /></Field>
           <Btn feedback resetKey={JSON.stringify(reqForm)} onClick={saveReq}>Save request</Btn>
         </div>
+      </Drawer>
+      {/* trainer-pay #6: past payments from a sheet. Preview first (nothing written), then Confirm writes
+          only the rows marked ready; a row already on the trainer is skipped, so a second Confirm adds nothing. */}
+      <Drawer error={payImp?.err ?? ""} open={!!payImp} onClose={() => setPayImp(null)} title="Import past trainer payments" wide>
+        {payImp && (
+          <div data-testid="pay-import" className="space-y-3 text-sm">
+            <a href={`${BASE_PATH}/api/trainers/payments/import`} download className="inline-block font-medium text-blue-700 hover:underline">⬇ Download sample sheet format</a>
+            <p className="text-gray-600">One row per payment. Columns: phone or tr_id (to find the trainer), type (one of the three cost types set in Admin), amount, paid_on, paid_by, mode, reference.</p>
+            <input data-testid="pay-import-file" type="file" accept=".xlsx,.xls,.csv" onChange={(e) => {
+              const file = e.target.files?.[0]; e.target.value = "";
+              if (file) setPayImp({ file });
+            }} />
+            {payImp.file && <div className="text-gray-700">File: {payImp.file.name}</div>}
+            <div className="flex gap-2">
+              <Btn small kind="ghost" disabled={!payImp.file || payImp.busy} onClick={() => paymentImport(false)}>Preview</Btn>
+              {payImp.res && !payImp.res.confirmed && payImp.res.summary?.ready > 0 && (
+                <Btn small disabled={payImp.busy} onClick={() => paymentImport(true)}>Confirm: write {payImp.res.summary.ready} payment{payImp.res.summary.ready === 1 ? "" : "s"}</Btn>
+              )}
+            </div>
+            {payImp.res && (
+              <div data-testid="pay-import-summary" className="rounded-lg border bg-gray-50 p-2">
+                {payImp.res.confirmed
+                  ? `Written: ${payImp.res.summary.written}. Errors: ${payImp.res.summary.errors}. Already recorded: ${payImp.res.summary.duplicates}.`
+                  : `Rows: ${payImp.res.summary.rows}. Ready: ${payImp.res.summary.ready}. Errors: ${payImp.res.summary.errors}. Already recorded: ${payImp.res.summary.duplicates}. Nothing has been written yet.`}
+              </div>
+            )}
+            {payImp.res?.rows?.length > 0 && (
+              <table className="w-full text-left text-xs">
+                <thead><tr className="text-gray-500"><th className="font-normal">Row</th><th className="font-normal">Trainer</th><th className="font-normal">Type</th><th className="text-right font-normal">Amount</th><th className="font-normal">Status</th><th className="font-normal">Why</th></tr></thead>
+                <tbody>
+                  {payImp.res.rows.map((r: any) => (
+                    <tr key={r.row} className="border-t">
+                      <td className="py-1">{r.row}</td><td>{r.trainer ?? "—"}</td><td>{r.type ?? "—"}</td>
+                      <td className="text-right">{r.amount != null ? `₹${Number(r.amount).toLocaleString("en-IN")}` : "—"}</td>
+                      <td>{r.status}</td><td>{r.reason ?? ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
       </Drawer>
     </div>
   );

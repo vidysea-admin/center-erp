@@ -681,6 +681,29 @@ went OFF still replays as before (a deliberate door: it already needs a second a
 field - the section Saves strip it (as `digest_enabled`, -358), or a page loaded earlier would silently turn it back ON.
 While the picker has not read the switch yet it offers no new-head route. Turning it OFF on live is Umesh's decision. Suite: `scripts/e2e-cost-head-dropdown.mjs` FH0-FH6, U-FH.
 
+### 3.0n "What has this trainer been paid?" - a record on the trainer, not a cost (trainer-pay #5/#6, goal-00 9 Dec)
+
+Two things, both stored on `Trainer`, neither a CostEntry: (1) the TOT eligibility payment - the "TOT Payment Done"
+move takes `tot_paid_amount` / `tot_paid_by` / `tot_paid_mode` in its payload (`totPaymentFromPayload`, `lib/rules.ts`;
+junk is a 400 and the stage does not move, on the bypass path too; the values also get a `tot_payment` audit row), and the ONE cost entry that move already wrote now carries
+`tot_paid_amount ?? eligibility_payment_amount ?? 3250`; (2) `Trainer.payments[]` - other payments, each of one of
+THREE configurable types in `Defaults.trainer_pay_types` (comma-separated; `parsePayTypes` in `lib/defaults.ts` demands
+exactly three distinct names, ≤60 chars; the default names are placeholders "to confirm (Shubhi)"). Confirmed by
+Umesh (relayed by goal-00, 9 Dec): they are a record, not CostEntries, so nothing is counted twice against the existing ₹3250 TOT cost line and no approval
+is raised; if Finance must see them, that is a new decision. One check for a payment (`validateTrainerPayment`) and
+one duplicate key (`trainerPaymentKey`: type|amount|paid_on day as stored, UTC midnight|reference; two real payments that share all four need a reference to differ) serve both doors: `POST/DELETE
+/api/trainers/[id]/payments[/pid]` (one at a time, audit `payment_added` / `payment_removed`) and
+`/api/trainers/payments/import` (GET = a sample CSV of FAKE rows; POST = preview, `confirm=1` writes only ready rows,
+re-checking duplicates against the trainer re-read at write time, `source:"import"`, audit `payments_imported`).
+Totals come from `trainerPaymentTotals` (a payment filed under a since-renamed type keeps its own row, so the rows
+always add up). All of it needs `trainers.manage` plus the trainer in scope (a Center Manager holds it by default and so sees pay -
+confirmed by Umesh, relayed by goal-00, 9 Dec); every pay field is in the list route's
+`SENSITIVE_FIELDS` and the detail route only adds totals for a holder. Screens: Payments section on the trainer page,
+"Import past payments" on the trainers list, the three names in Admin > Defaults (own Save button, stripped from the
+section Saves). Not built: correcting a wrong `tot_paid_*` after the move (not in the PATCH whitelist). Real trainers
+(Manish's 63-row sheet) are imported later, not by this change. Suites: `e2e-trainer-pipeline.mjs` TP1-TP3, PY0-PY10;
+`e2e-eval-trainers-ui.mjs` TPU0-TPU6.
+
 ### 3.0i "Is this a valid new cost entry?" — one check, two doors (-352, Umesh 12 Nov: Edit beside Withdraw)
 
 A new cost entry reaches the server through two doors, and they must accept exactly the same entries:
