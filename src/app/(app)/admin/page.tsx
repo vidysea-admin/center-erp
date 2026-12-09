@@ -1617,16 +1617,22 @@ function DefaultsTab({ error, setError }: any) {
   // (so a half-typed date there cannot fail an unrelated save with its 400) and keeps the unsaved text in the box.
   async function save(own?: unknown) {
     const withCheckpoints = own === true; // `onClick={save}` passes the click event - only the explicit `true` counts
+    // alerts: the follow-up recipient list travels only from its own section's Save, for the same reason
+    const withFollowup = own === "followup";
     setError(""); setDigestMsg(null); setSectionSaving(true);
     try {
       // fixed-heads: cost_head_typing saves itself too (reviewer: a stale copy here re-opened the switch silently)
-      const { digest_enabled: _switchSavesItself, cost_head_typing: _typingSavesItself, trainer_pay_types: _payTypesSaveThemselves, report_checkpoints: typedCheckpoints, ...rest } = form;
-      const body = withCheckpoints ? { ...rest, report_checkpoints: typedCheckpoints } : rest;
+      const { digest_enabled: _switchSavesItself, cost_head_typing: _typingSavesItself, trainer_pay_types: _payTypesSaveThemselves, report_checkpoints: typedCheckpoints, followup_alert_emails: typedFollowup, ...rest } = form;
+      const body = { ...rest, ...(withCheckpoints ? { report_checkpoints: typedCheckpoints } : {}), ...(withFollowup ? { followup_alert_emails: typedFollowup } : {}) };
       await api("/api/defaults", { method: "PUT", json: body });
       const d = await api("/api/defaults");
       if (d?.item) {
         // the box's CURRENT text, not the click-time copy - typing during the round trip is kept too
-        setForm((f: any) => (withCheckpoints ? d.item : { ...d.item, report_checkpoints: f?.report_checkpoints ?? typedCheckpoints }));
+        setForm((f: any) => ({
+          ...d.item,
+          ...(withCheckpoints ? {} : { report_checkpoints: f?.report_checkpoints ?? typedCheckpoints }),
+          ...(withFollowup ? {} : { followup_alert_emails: f?.followup_alert_emails ?? typedFollowup }),
+        }));
         setSavedDigestOnly(d.item.digest_only_approval_mails === true);
       }
       setSavedKey(String(Date.now()));
@@ -1732,6 +1738,35 @@ function DefaultsTab({ error, setError }: any) {
           Reports, Target vs actual certified shows, for each centre and each date here, the certified target of batches
           assessed by that date (planned end plus the days above; Manish&apos;s plan uses 6) against the Pass results on those
           batches assessed by it. Only centres with at least one batch target are shown. Leave the dates empty to hide the table.
+        </p>
+      </Section>
+
+      {/* alerts (goal-00 9 Dec; Umesh "Ship OFF, fill later"): two follow-up alerts behind one switch, OFF by default.
+          The day thresholds are placeholders until Umesh names the real ones. */}
+      <Section title="Follow-up alerts (certificate pending, invoice unpaid)" actions={<Btn small feedback resetKey={formKey} onClick={() => save("followup")}>Save</Btn>}>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={form.followup_alerts_enabled === true}
+            onChange={(e) => setForm({ ...form, followup_alerts_enabled: e.target.checked })} data-followup-enabled />
+          Raise these alerts (and mail the people below)
+        </label>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Field label="Certificate still pending after (days from the Pass)">
+            <input type="number" min={1} max={365} className={inputCls} value={form.cert_pending_alert_days ?? ""}
+              onChange={(e) => setForm({ ...form, cert_pending_alert_days: e.target.value === "" ? undefined : +e.target.value })} data-cert-pending-days />
+          </Field>
+          <Field label="Invoice raised and not paid after (days)">
+            <input type="number" min={1} max={365} className={inputCls} value={form.invoice_unpaid_alert_days ?? ""}
+              onChange={(e) => setForm({ ...form, invoice_unpaid_alert_days: e.target.value === "" ? undefined : +e.target.value })} data-invoice-unpaid-days />
+          </Field>
+        </div>
+        <Field label="Mail these addresses when a new follow-up alert is raised (separated by commas)">
+          <textarea className={inputCls} rows={2} value={form.followup_alert_emails ?? ""} placeholder="name@vidysea.com, other@vidysea.com"
+            onChange={(e) => setForm({ ...form, followup_alert_emails: e.target.value })} data-followup-emails />
+        </Field>
+        <p className="mt-1 text-xs text-gray-500">
+          Off by default. While off, neither alert is raised and nobody is mailed. When on, the alerts appear in Notifications
+          for Admin and Operations (and the centre&apos;s Center Managers), and each address above gets one mail when new
+          follow-up alerts are raised. The 30 and 45 days are placeholders until the real numbers are confirmed.
         </p>
       </Section>
 

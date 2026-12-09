@@ -83,6 +83,11 @@ export type AppDefaults = {
   report_checkpoints: string;
   // erp06-plan: days after planned_end at which a batch's target lands on the line (Manish's sheet: 6).
   cert_track_assessment_days: number;
+  // alerts: follow-up rules (certificate pending, invoice unpaid). OFF by default; [ASSUMPTION] placeholder days.
+  followup_alerts_enabled: boolean;
+  cert_pending_alert_days: number;
+  invoice_unpaid_alert_days: number;
+  followup_alert_emails: string; // typed addresses, "a@x, b@y" (parseFollowupEmails)
 };
 
 // erp06: the one reader of a checkpoint list, used by the Defaults door (to refuse and normalise) and by the
@@ -163,7 +168,29 @@ export const DEFAULT_VALUES: AppDefaults = {
   trainer_pay_types: TRAINER_PAY_TYPES_DEFAULT,
   report_checkpoints: "",
   cert_track_assessment_days: 6,
+  followup_alerts_enabled: false,
+  cert_pending_alert_days: 30,
+  invoice_unpaid_alert_days: 45,
+  followup_alert_emails: "",
 };
+
+// alerts: the one reader of the follow-up recipient list - typed email addresses, comma/space separated, at most 20.
+export const FOLLOWUP_MAX_RECIPIENTS = 20;
+// `problem` is the sentence the Defaults door shows when it refuses the list. `emails` is always the valid
+// addresses, at most 20, so the alert sender never mails an invalid token or more than the cap even if a bad
+// value reached the database some other way.
+export function parseFollowupEmails(raw: string): { emails: string[]; problem?: string } {
+  const all: string[] = [];
+  let bad: string | undefined;
+  for (const t of String(raw ?? "").split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) { bad ??= t; continue; }
+    if (!all.includes(t)) all.push(t);
+  }
+  const emails = all.slice(0, FOLLOWUP_MAX_RECIPIENTS);
+  if (bad) return { emails, problem: `"${bad.slice(0, 80)}" is not a valid email address. Write email addresses separated by commas.` };
+  if (all.length > FOLLOWUP_MAX_RECIPIENTS) return { emails, problem: `The list has ${all.length} addresses; at most ${FOLLOWUP_MAX_RECIPIENTS} can receive follow-up alerts. Remove ${all.length - FOLLOWUP_MAX_RECIPIENTS}.` };
+  return { emails };
+}
 
 export async function getDefaults(): Promise<AppDefaults> {
   const doc = await Defaults.findOne({ _singleton: "defaults" }).lean<Record<string, unknown>>()

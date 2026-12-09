@@ -3,7 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireEdit, requireRole, readJson, HttpError } from "@/lib/authz";
 import { hasPermission, requirePerm } from "@/lib/permissions";
 import { Defaults } from "@/models";
-import { getDefaults, parseCheckpoints, parsePayTypes } from "@/lib/defaults";
+import { getDefaults, parseCheckpoints, parsePayTypes, parseFollowupEmails } from "@/lib/defaults";
 import { audit } from "@/lib/audit";
 import { FEE_CAPTURE_UI_EXISTS } from "@/lib/fee-capture";
 import { parseEntries, resolveRecipients, isDeliverable, validateRecipientList, newTypedAddresses, PROBLEM_USER_GONE } from "@/lib/daily-digest";
@@ -15,7 +15,8 @@ export const GET = apiHandler(async () => {
   // Defaults are readable by every signed-in user (the batch and candidate screens read tunables from here), but
   // the digest list holds typed outside addresses that receive the full cost report, so it is shown only to a
   // holder of defaults.manage (cycle 2, Umesh 2026-10-07: wanted).
-  if (!(await hasPermission(user, "defaults.manage"))) return NextResponse.json({ item: { ...item, digest_recipients: "" } });
+  // alerts: the follow-up recipient list is typed outside addresses too - same rule.
+  if (!(await hasPermission(user, "defaults.manage"))) return NextResponse.json({ item: { ...item, digest_recipients: "", followup_alert_emails: "" } });
   return NextResponse.json({ item });
 });
 
@@ -71,6 +72,22 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 60) {
       throw new HttpError(400, "Days from batch end to assessment must be a whole number from 0 to 60.");
     }
+  }
+  // alerts: switch is a real boolean; days whole numbers 1..365; recipients real addresses, stored "a@x, b@y"
+  if (body.followup_alerts_enabled !== undefined && typeof body.followup_alerts_enabled !== "boolean") {
+    throw new HttpError(400, "followup_alerts_enabled must be a boolean.");
+  }
+  for (const [k, label] of [["cert_pending_alert_days", "Certificate pending"], ["invoice_unpaid_alert_days", "Unpaid bill"]] as const) {
+    const v = body[k];
+    if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 365)) {
+      throw new HttpError(400, `${label} days must be a whole number from 1 to 365.`);
+    }
+  }
+  if (body.followup_alert_emails !== undefined) {
+    if (typeof body.followup_alert_emails !== "string") throw new HttpError(400, "followup_alert_emails must be text: email addresses separated by commas.");
+    const fe = parseFollowupEmails(body.followup_alert_emails);
+    if (fe.problem) throw new HttpError(400, fe.problem);
+    body.followup_alert_emails = fe.emails.join(", ");
   }
   if (body.digest_recipients !== undefined && typeof body.digest_recipients !== "string") {
     throw new HttpError(400, "digest_recipients must be text: email addresses separated by commas.");
@@ -165,6 +182,8 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     "trainer_pay_types",
     // erp06: Target vs actual checkpoints (validated and normalised above)
     "report_checkpoints", "cert_track_assessment_days",
+    // alerts: follow-up rules (validated above)
+    "followup_alerts_enabled", "cert_pending_alert_days", "invoice_unpaid_alert_days", "followup_alert_emails",
   ]) {
     if (body[f] !== undefined) set[f] = body[f];
   }
