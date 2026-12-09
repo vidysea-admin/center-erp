@@ -145,7 +145,7 @@ function TrainersInner() {
   for (const t of items) tagCounts.set(availabilityTag(t), (tagCounts.get(availabilityTag(t)) ?? 0) + 1);
   // CEO 13/08: stage-wise counts with rejected-here — the journey as a strip, click = filter.
   const STAGES = ["Fresh Lead", "Shortlisted", "Documents Completed",
-    "Sent to NSDC", "NSDC Approved", "NSDC Rejected", "TOT Payment Done", "TOT Scheduled", "TOT In Progress", "Certified"];
+    "Sent to NSDC", "NSDC Approved", "Awaiting TOT", "NSDC Rejected", "TOT Payment Done", "TOT Scheduled", "TOT In Progress", "Certified"];
   const stageCur = new Map<string, number>();
   const stageRej = new Map<string, number>();
   // QA-046 (CEO): "har stage pe Accepted/Rejected" — accepted-at-a-stage = everyone whose

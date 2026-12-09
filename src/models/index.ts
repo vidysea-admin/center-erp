@@ -33,6 +33,9 @@ export const TRAINER_PIPELINE = [
   "Documents Completed",
   "Sent to NSDC",
   "NSDC Approved",
+  // -366 (Manish's 8 Dec trainer sheet, its Awaiting for ToT rows): approved by NSDC, waiting for a TOT
+  // slot before the eligibility fee is paid. Optional: NSDC Approved can still go straight to payment.
+  "Awaiting TOT",
   "NSDC Rejected",
   "TOT Payment Done",
   "TOT Scheduled",

@@ -233,6 +233,9 @@ BULK      POST /api/candidates/import — upload → map → preview → confirm
 ONLY via `POST /api/trainers/[id]/transition` → `transitionTrainer` → `TRAINER_FLOW` edge check →
 per-target gate (T2 docs, T3 nomination, T4 remarks, T5 TR ID, T6 reason, T7 no live batch), or the
 T8 bypass branch. `GET /api/trainers/[id]` returns `allowed_next` so the UI offers only legal moves.
+-366: **Awaiting TOT** is an optional stage between NSDC Approved and TOT Payment Done (Manish's 8 Dec sheet, "Awaiting
+for ToT"). It books no fee and stamps no date; it sits in the `approved` bucket, so the digest lists it as its own
+"of which at stage" row. Import and the seed script read "awaiting for tot" / "awaiting tot". Existing rows are not moved.
 
 **(c) Batch lifecycle** — `Planning →Ready` (Rule 16 readiness) `→Active` (Rule 17, or
 `activateFromEvidence` from a portal row / daily log) `→Closing` (assessment Completed) `→Completed`
@@ -1178,10 +1181,10 @@ so one auto-import stored an unvalidated fragment as a phone of record. Now pinn
 `check-user-copy.mjs`: exactly ONE `canonicalPhone` declaration in `src/`, at `lib/validate.ts`,
 declaration-matched (the identifier appears in ~8 comments and a release-note string).
 
-### 3.6 `TRAINER_PIPELINE` — 8 copies of one 11-value list
+### 3.6 `TRAINER_PIPELINE` — 8 copies of one 12-value list (-366 added Awaiting TOT)
 `models/index.ts:26` (**SoT**) · `rules.ts:1792` `TRAINER_FLOW` (edges — keys must match) ·
-`rules.ts:2137` `NOMINATED_STATES` · `trainers/[id]/page.tsx:19` `JOURNEY` (9) ·
-`trainers/page.tsx:121` `STAGES` (10) · `ui.tsx:74` `CHIP_COLORS` (a missing key silently greys) ·
+`rules.ts:2137` `NOMINATED_STATES` · `trainers/[id]/page.tsx:19` `JOURNEY` (10) ·
+`trainers/page.tsx:121` `STAGES` (11) · `ui.tsx:74` `CHIP_COLORS` (a missing key silently greys) ·
 `open-positions/route.ts:23` `STAGE_BUCKETS` · `trainers/import/route.ts:19` `STAGE_ALIASES` ·
 `trainers/page.tsx:278` `FULL`. **Adding a stage today needs eight coordinated edits.**
 

@@ -160,6 +160,26 @@ await req("POST", T, { target: "Sent to NSDC" }, 200);
 const appr = await req("POST", T, { target: "NSDC Approved" }, 200);
 ok("approval clears the old rejection remarks", !appr.data.item.nsdc_remarks, appr.data.item.nsdc_remarks);
 
+// ---- -366 Awaiting TOT (Manish's 8 Dec trainer sheet, Umesh 9 Dec): an optional wait between approval and the TOT payment ----
+{
+  const one = (await req("GET", `/api/trainers/${tr._id}`)).data.item;
+  ok("AT1: an NSDC-approved trainer can be moved to Awaiting TOT, or still straight to TOT Payment Done",
+    (one?.allowed_next ?? []).includes("Awaiting TOT") && (one?.allowed_next ?? []).includes("TOT Payment Done"), JSON.stringify(one?.allowed_next));
+  const costsPre = (await req("GET", "/api/costs?limit=1000", undefined, 200)).data.items?.length ?? 0;
+  const aw = await req("POST", T, { target: "Awaiting TOT" }, 200);
+  const costsPost = (await req("GET", "/api/costs?limit=1000", undefined, 200)).data.items?.length ?? 0;
+  ok("AT2: the trainer now sits at Awaiting TOT", aw.data.item?.pipeline_status === "Awaiting TOT", aw.data.item?.pipeline_status);
+  // Review of -366: paid_on alone would miss a regression that books the fee but forgets the date - so the cost ledger is counted
+  // too, and the approval date must not move.
+  ok("AT3: waiting books no money - no eligibility payment on the trainer, no cost row minted, the approval date unchanged",
+    !aw.data.item?.paid_on && costsPost === costsPre && aw.data.item?.nsdc_result_on === appr.data.item.nsdc_result_on && !aw.data.item?.tot_scheduled_on,
+    JSON.stringify({ paid_on: aw.data.item?.paid_on, costs: `${costsPre} -> ${costsPost}`, nsdc: [appr.data.item.nsdc_result_on, aw.data.item?.nsdc_result_on] }));
+  await req("POST", T, { target: "TOT Scheduled", date: new Date().toISOString() }, 409); // the payment cannot be skipped
+  const two = (await req("GET", `/api/trainers/${tr._id}`)).data.item;
+  ok("AT4: from Awaiting TOT the next steps are TOT Payment Done or Dropped",
+    JSON.stringify([...(two?.allowed_next ?? [])].sort()) === JSON.stringify(["Dropped", "TOT Payment Done"]), JSON.stringify(two?.allowed_next));
+}
+
 // ---- payment, TOT, TR ID ----
 const paid = await req("POST", T, { target: "TOT Payment Done", payload: { payment_reference: "NEFT-" + stamp } }, 200);
 ok("the ₹3250 eligibility payment is recorded", paid.data.item.eligibility_payment_amount === 3250 && !!paid.data.item.paid_on,

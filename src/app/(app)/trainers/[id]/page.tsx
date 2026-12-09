@@ -21,7 +21,7 @@ const TABS = ["Pipeline", "Documents", "Profile", "Assignments", "Activity"];
 // The order the journey actually runs in, for the progress rail.
 const JOURNEY = [
   "Fresh Lead", "Shortlisted", "Documents Completed",
-  "Sent to NSDC", "NSDC Approved",
+  "Sent to NSDC", "NSDC Approved", "Awaiting TOT",
   "TOT Payment Done", "TOT Scheduled", "TOT In Progress", "Certified",
 ];
 

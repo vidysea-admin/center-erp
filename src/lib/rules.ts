@@ -4579,7 +4579,8 @@ export async function govtBatchIdConflict(value: string | null, selfId?: unknown
 // The journey is a round-trip through a body we do not control (NSDC/SSC via the ABPL team), so
 // the machine has to model waiting and rejection as first-class, not as an afterthought:
 //   Fresh Lead -> Shortlisted (docs collected here) -> Documents Completed (Rule T2 gate)
-//   -> Sent to NSDC -> NSDC Approved -> TOT Payment Done -> TOT Scheduled -> TOT In Progress -> Certified
+//   -> Sent to NSDC -> NSDC Approved -> [Awaiting TOT] -> TOT Payment Done -> TOT Scheduled -> TOT In Progress -> Certified
+// (-366: "Awaiting TOT" is an optional wait between approval and the payment, from Manish's 8 Dec sheet.)
 // with "NSDC Rejected" branching off the submission and looping BACK to Shortlisted, because
 // "profile mein kya truti hai vo batate hain... hum isko correct karke wapas bhej rahe hain" is
 // the normal case, not the exception. Anything can reach "Dropped" with a reason.
@@ -4603,7 +4604,10 @@ export const TRAINER_FLOW: Record<string, string[]> = {
   "Sent to NSDC": ["NSDC Approved", "NSDC Rejected", "Dropped"],
   // The correct-and-resubmit loop. Also allowed straight back to Sent for a clerical fix.
   "NSDC Rejected": ["Shortlisted", "Sent to NSDC", "Dropped"],
-  "NSDC Approved": ["TOT Payment Done", "Dropped"],
+  // -366: approved trainers often wait for a TOT slot before the fee is paid; that wait is now its own
+  // stage. It books no money and stamps no date - the payment step still does both.
+  "NSDC Approved": ["Awaiting TOT", "TOT Payment Done", "Dropped"],
+  "Awaiting TOT": ["TOT Payment Done", "Dropped"],
   "TOT Payment Done": ["TOT Scheduled", "Dropped"],
   "TOT Scheduled": ["TOT In Progress", "Dropped"],
   // A trainer can fail TOT - back to scheduled for a retake, or out.
@@ -5658,7 +5662,7 @@ export function courseIsFinished(batch: any, portalWorkingDays: number | null | 
 // ERP the source of truth and leaves each sheet as a cross-check.
 // Exported since 2026-08-13: the locations LIST derives the same live per-centre×job-role
 // counts (Umesh: "jaise-jaise trainer approve honge, count update ho jana chahiye").
-export const NOMINATED_STATES = ["Documents Completed", "Sent to NSDC", "NSDC Approved", "NSDC Rejected",
+export const NOMINATED_STATES = ["Documents Completed", "Sent to NSDC", "NSDC Approved", "Awaiting TOT", "NSDC Rejected",
   "TOT Payment Done", "TOT Scheduled", "TOT In Progress", "Certified"];
 
 // QA-1284 (client call 2026-08-25): "jaise NSDC wale mein aa gaye, Nominated to NSDC to wo aa gaye
@@ -6223,6 +6227,7 @@ export const STAGE_BUCKETS: Record<string, string> = {
   "Sent to NSDC": "sent",
   "NSDC Rejected": "sent",
   "NSDC Approved": "approved",
+  "Awaiting TOT": "approved",
   "TOT Payment Done": "approved",
   "TOT Scheduled": "approved",
   "TOT In Progress": "approved",

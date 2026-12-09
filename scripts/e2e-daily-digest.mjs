@@ -569,9 +569,9 @@ const UNDER_PREP = "Under preparation (not yet Certified, not rejected or droppe
 // Round 2: the row is bold and sits under Total trainers, so its name says its trainers are already counted (not "above": the
 // screen can be sorted).
 const NOT_AVAIL = "Trained, not available (already counted in Certified or Rejected / dropped)";
-const STAGE_ROWS = ["NSDC Approved", "TOT Payment Done", "TOT Scheduled", "TOT In Progress"].map((st) => `of which at stage ${st}`);
+const STAGE_ROWS = ["NSDC Approved", "Awaiting TOT", "TOT Payment Done", "TOT Scheduled", "TOT In Progress"].map((st) => `of which at stage ${st}`);
 const apprSubs = subsAfter(dA, "trainers", APPROVED_ROW);
-ok("K1: the Trainers row for NSDC approved + TOT says what it holds and lists its four stages by the Trainers tab's stage names, adding up to it (centre A: TOT Scheduled 1)",
+ok("K1: the Trainers row for NSDC approved + TOT says what it holds and lists its five stages (-366 adds Awaiting TOT) by the Trainers tab's stage names, adding up to it (centre A: TOT Scheduled 1)",
   bucketLabel("approved") === APPROVED_ROW
   && eq(apprSubs.map((r) => [r.label, ...r.cells]), STAGE_ROWS.map((l) => [l, /TOT Scheduled$/.test(l) ? "1" : "0", ...dash3]))
   && apprSubs.reduce((n, r) => n + Number(r.cells[0]), 0) === Number(cellsAt(dA, "trainers", APPROVED_ROW)?.[0]),
@@ -589,12 +589,12 @@ const nomS = { nominated_for_location: oid(locS._id) };
 await db.collection("trainers").insertMany([
   TR("s1 nsdc approved", { ...nomS, pipeline_status: "NSDC Approved" }),
   TR("s2 tot paid", { ...nomS, pipeline_status: "TOT Payment Done" }), TR("s3 tot paid", { ...nomS, pipeline_status: "TOT Payment Done" }),
-  TR("s4 tot running", { ...nomS, pipeline_status: "TOT In Progress" }), TR("s5 tot running", { ...nomS, pipeline_status: "TOT In Progress" }), TR("s6 tot running", { ...nomS, pipeline_status: "TOT In Progress" }),
+  TR("s4 tot running", { ...nomS, pipeline_status: "TOT In Progress" }), TR("s5 tot running", { ...nomS, pipeline_status: "TOT In Progress" }), TR("s6 awaiting tot", { ...nomS, pipeline_status: "Awaiting TOT" }),
   TR("s7 rejected", { ...nomS, pipeline_status: "NSDC Rejected" }), TR("s8 dropped", { ...nomS, pipeline_status: "Dropped" }),
 ]);
 const dS = (await digest(uS.cookie, D)).data;
-ok("K1: each of the four stages is counted under its own name (centre S: NSDC Approved 1, TOT Payment Done 2, TOT Scheduled 0, TOT In Progress 3); the row is their sum 6 and so is Under preparation; the rejected and the dropped trainer are in neither",
-  eq(subsAfter(dS, "trainers", APPROVED_ROW).map((r) => [r.label, r.cells[0]]), STAGE_ROWS.map((l, i) => [l, ["1", "2", "0", "3"][i]]))
+ok("K1: each of the five stages is counted under its own name (centre S: NSDC Approved 1, Awaiting TOT 1, TOT Payment Done 2, TOT Scheduled 0, TOT In Progress 2); the row is their sum 6 and so is Under preparation; the rejected and the dropped trainer are in neither",
+  eq(subsAfter(dS, "trainers", APPROVED_ROW).map((r) => [r.label, r.cells[0]]), STAGE_ROWS.map((l, i) => [l, ["1", "1", "2", "0", "2"][i]]))
   && cellsAt(dS, "trainers", APPROVED_ROW)?.[0] === "6" && eq(cellsAt(dS, "trainers", UNDER_PREP), ["6", ...dash3])
   && cellsAt(dS, "trainers", "Rejected / dropped")?.[0] === "2" && eq(cellsAt(dS, "trainers", "Total trainers"), ["8", ...dash3]),
   JSON.stringify((tblOf(dS, "trainers")?.rows ?? []).map((r) => [r.label, r.cells[0]])));

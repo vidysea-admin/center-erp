@@ -30,6 +30,9 @@ const STAGE_ALIASES: Record<string, string> = {
   "docs complete": "Documents Completed",
   "nomination prepared": "Documents Completed",
   "submitted to nsdc": "Sent to NSDC",
+  // -366: the wording on Manish's 8 Dec trainer sheet.
+  "awaiting for tot": "Awaiting TOT",
+  "awaiting tot": "Awaiting TOT",
   "payment done": "TOT Payment Done",
   "ready to train": "Certified",
   "certified (ready to train)": "Certified",
