@@ -185,6 +185,9 @@ ok("approval clears the old rejection remarks", !appr.data.item.nsdc_remarks, ap
 // trainer-pay #5 (goal-00, 2026-12-09): marking the TOT payment done records what was paid, who paid it and how.
 // Junk is refused BEFORE the stage moves; the amount actually paid is what the cost ledger books.
 {
+  // The stage BEFORE the junk, read here rather than named: since -366 the block above leaves this trainer at Awaiting
+  // TOT, not NSDC Approved, and either is a stage the payment may be marked from.
+  const stageBefore = (await req("GET", `/api/trainers/${tr._id}`)).data.item?.pipeline_status;
   const bads = {
     amount: await req("POST", T, { target: "TOT Payment Done", payload: { tot_paid_amount: -5 } }),
     amountText: await req("POST", T, { target: "TOT Payment Done", payload: { tot_paid_amount: "lots" } }),
@@ -193,8 +196,8 @@ ok("approval clears the old rejection remarks", !appr.data.item.nsdc_remarks, ap
   };
   const still = (await req("GET", `/api/trainers/${tr._id}`)).data.item;
   ok("TP1 trainer-pay: a negative / non-number amount, an unknown mode or a non-text payer is refused (400) and the stage does not move",
-    Object.values(bads).every((r) => r.status === 400) && still.pipeline_status === "NSDC Approved",
-    JSON.stringify({ ...Object.fromEntries(Object.entries(bads).map(([k, r]) => [k, r.status])), stage: still.pipeline_status }));
+    Object.values(bads).every((r) => r.status === 400) && ["NSDC Approved", "Awaiting TOT"].includes(stageBefore) && still.pipeline_status === stageBefore,
+    JSON.stringify({ ...Object.fromEntries(Object.entries(bads).map(([k, r]) => [k, r.status])), before: stageBefore, stage: still.pipeline_status }));
 }
 const paid = await req("POST", T, { target: "TOT Payment Done", payload: { payment_reference: "NEFT-" + stamp, tot_paid_amount: 3000, tot_paid_by: "Vidysea office (fake)", tot_paid_mode: "UPI" } }, 200);
 ok("TP2 trainer-pay: the TOT payment's amount, payer and mode are stored on the trainer",
