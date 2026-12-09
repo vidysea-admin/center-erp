@@ -49,6 +49,9 @@ export const PUT = apiHandler(async (req: NextRequest) => {
   if (body.digest_enabled !== undefined && typeof body.digest_enabled !== "boolean") {
     throw new HttpError(400, "digest_enabled must be a boolean.");
   }
+  if (body.fortnight_digest_enabled !== undefined && typeof body.fortnight_digest_enabled !== "boolean") {
+    throw new HttpError(400, "fortnight_digest_enabled must be a boolean.");
+  }
   // erp06: the Target vs actual checkpoints - real calendar dates only, stored sorted and de-duplicated.
   if (body.report_checkpoints !== undefined) {
     if (typeof body.report_checkpoints !== "string") throw new HttpError(400, "report_checkpoints must be text: dates as YYYY-MM-DD, separated by commas.");
@@ -166,6 +169,8 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     "digest_recipients", "digest_only_approval_mails",
     // -357: on/off for the 22:00 scheduled digest
     "digest_enabled",
+    // fortnight digest: its own on/off (validated above)
+    "fortnight_digest_enabled",
     // erp06: Target vs actual checkpoints (validated and normalised above)
     "report_checkpoints", "cert_track_assessment_days",
     // alerts: follow-up rules (validated above)

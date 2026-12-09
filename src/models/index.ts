@@ -1981,6 +1981,9 @@ const DefaultsSchema = new Schema({
   digest_only_approval_mails: { type: Boolean, default: false },
   // -357: on/off for the 22:00 scheduled digest (Publish now is not affected). Default ON.
   digest_enabled: { type: Boolean, default: true },
+  // fortnight digest (Umesh 2026-12-09): the same digest with the fortnight as its range, on the 15th and the month's
+  // last day at 22:00 IST. Its own switch, OFF by default: Karunn sir has not approved it yet.
+  fortnight_digest_enabled: { type: Boolean, default: false },
   // erp06: the dates the Target vs actual report reads (Manish's fortnightly line), as "YYYY-MM-DD,YYYY-MM-DD".
   // A STRING for the same reason as digest_recipients: getDefaults() merges only number/string/boolean fields.
   report_checkpoints: { type: String, default: "" },

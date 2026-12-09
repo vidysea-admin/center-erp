@@ -422,6 +422,16 @@ would reach nobody; `digest_enabled` is part of the same compare-and-set as the 
 DB still hold both (a restore, a script), `perEventSuppress` in `mailer.ts` does not fold the approval mails: they go
 out on their own.
 
+**Fortnight digest (-367, Umesh 9 Dec; built before Karunn's approval, so it ships OFF).** `digestTick({kind:"fortnight"})`
+is a second call in the same `instrumentation.ts` interval. It is the daily digest unchanged (same `dailyDigest`, same
+recipients, same Admin grouping, same tables and mail), with `from` = the fortnight's first day: on the 15th it covers
+the 1st to the 15th, on the month's last day the 16th to that day (`fortnightOf`; any other day returns "not a
+fortnight end"). Same 22:00 IST hour, no Sunday rule. Its own switch `Defaults.fortnight_digest_enabled` (default false;
+missing = OFF; independent of `digest_enabled` and of "Digest only"), its own lock `fortnight-digest`, its own claims
+`fortnight-sent:<day>:<email>`, and its own mail-log entity `FortnightDigest`, so it never shares exactly-once state with
+the daily one. Subject "Fortnight digest <from> to <day>". Admin, Defaults has the switch below the daily one; it saves
+on click like that one. If Karunn wants a different layout later, it changes here; the numbers are the daily digest's.
+
 **Admins share one mail (-354, Umesh 2026-11-13).** After each copy is rendered for its own viewer, `groupAdmins`
 (`lib/daily-digest.ts`) puts the deliverable ACCOUNT recipients with role Admin whose html+text are byte-identical into
 one mail: To = the first of them in the Defaults list, CC = the rest (`sendMail`'s `cc`, every address tested like the

@@ -1558,6 +1558,8 @@ function DefaultsTab({ error, setError }: any) {
   // the last "Digest only" value the server holds (an unsaved change to it locks the switch), and the section-save flag
   const [digestBusy, setDigestBusy] = useState(false);
   const [digestMsg, setDigestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [fortnightBusy, setFortnightBusy] = useState(false);
+  const [fortnightMsg, setFortnightMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [savedDigestOnly, setSavedDigestOnly] = useState(false);
   const [sectionSaving, setSectionSaving] = useState(false);
   const { data: _sess } = useSession();            // QA-2923: only an Admin may type an outside digest address
@@ -1578,7 +1580,7 @@ function DefaultsTab({ error, setError }: any) {
     const withFollowup = own === "followup";
     setError(""); setDigestMsg(null); setSectionSaving(true);
     try {
-      const { digest_enabled: _switchSavesItself, report_checkpoints: typedCheckpoints, followup_alert_emails: typedFollowup, ...rest } = form;
+      const { digest_enabled: _switchSavesItself, fortnight_digest_enabled: _fortnightSavesItself, report_checkpoints: typedCheckpoints, followup_alert_emails: typedFollowup, ...rest } = form;
       const body = { ...rest, ...(withCheckpoints ? { report_checkpoints: typedCheckpoints } : {}), ...(withFollowup ? { followup_alert_emails: typedFollowup } : {}) };
       await api("/api/defaults", { method: "PUT", json: body });
       const d = await api("/api/defaults");
@@ -1608,11 +1610,24 @@ function DefaultsTab({ error, setError }: any) {
     } catch (e: any) { setDigestMsg({ ok: false, text: e.message }); }
     finally { setDigestBusy(false); }
   }
+  // Fortnight digest (Umesh 2026-12-09): the same kind of switch, saved on the click, sending ONLY its own field.
+  async function saveFortnightEnabled(next: boolean) {
+    if (fortnightBusy || sectionSaving) return;
+    setError(""); setFortnightMsg(null); setFortnightBusy(true);
+    try {
+      await api("/api/defaults", { method: "PUT", json: { fortnight_digest_enabled: next } });
+      setForm((f: any) => ({ ...f, fortnight_digest_enabled: next }));
+      setFortnightMsg({ ok: true, text: next ? "Saved: the fortnight digest is ON." : "Saved: the fortnight digest is OFF." });
+    } catch (e: any) { setFortnightMsg({ ok: false, text: e.message }); }
+    finally { setFortnightBusy(false); }
+  }
   if (!form) return null;
   const formKey = JSON.stringify(form);
   const digestOn = form.digest_enabled !== false;
   const digestOnlyUnsaved = (form.digest_only_approval_mails === true) !== savedDigestOnly;
   const digestLocked = digestBusy || sectionSaving || digestOnlyUnsaved;
+  const fortnightOn = form.fortnight_digest_enabled === true;
+  const fortnightLocked = fortnightBusy || sectionSaving;
   const FIELDS: [string, string][] = [
     ["batch_size", "Default batch size"], ["duration_days", "Duration days"], ["buffer_days", "Buffer days"],
     ["completion_deadline_days", "Completion deadline days"], ["mobilisation_lead_days", "Mobilisation lead days"],
@@ -1842,6 +1857,23 @@ function DefaultsTab({ error, setError }: any) {
               <span id="digest-enabled-help" className="block text-xs text-gray-500">On (default): the digest goes to everyone listed below. Off: the 22:00 mail stops; the list below and Publish now stay as they are. The switch is saved as soon as you click it; no Save needed. It cannot be switched off while &quot;Digest only&quot; is on.</span>
               {digestOnlyUnsaved && <span className="block text-xs text-amber-700">&quot;Digest only&quot; has an unsaved change below: save &quot;Digest only&quot; first (the Save of this section), then use this switch.</span>}
               {digestMsg && <span id="digest-enabled-msg" data-testid="digest-enabled-msg" role={digestMsg.ok ? "status" : "alert"} className={`block text-xs ${digestMsg.ok ? "text-emerald-700" : "text-red-700"}`}>{digestMsg.text}</span>}
+            </span>
+          </div>
+          {/* Fortnight digest (Umesh 2026-12-09): the daily digest's mail with the fortnight as its range. Off by default. */}
+          <div className="flex items-start gap-3 text-sm">
+            <button type="button" role="switch" aria-checked={fortnightOn} aria-label="Send the fortnight digest" data-testid="fortnight-digest-toggle"
+              aria-disabled={fortnightLocked} aria-describedby="fortnight-digest-help fortnight-digest-msg" onClick={() => saveFortnightEnabled(!fortnightOn)}
+              className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded text-xs font-semibold aria-disabled:cursor-not-allowed aria-disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+              <span className={fortnightOn ? "text-gray-400" : "text-gray-900"}>Off</span>
+              <span className={`relative inline-block h-5 w-9 rounded-full transition-colors ${fortnightOn ? "bg-emerald-600" : "bg-gray-300"}`}>
+                <span className={`absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${fortnightOn ? "translate-x-[18px]" : "translate-x-0.5"}`} />
+              </span>
+              <span className={fortnightOn ? "text-emerald-700" : "text-gray-400"}>On</span>
+            </button>
+            <span>
+              <span className="font-medium">Send the fortnight digest at 22:00 IST (on the 15th and on the last day of the month)</span>
+              <span id="fortnight-digest-help" className="block text-xs text-gray-500">The same mail as the daily digest, with the fortnight as its range: 1st to 15th, then 16th to the month&apos;s last day. It goes to everyone listed below, whether the daily digest is on or off. Off by default. The switch is saved as soon as you click it; no Save needed.</span>
+              {fortnightMsg && <span id="fortnight-digest-msg" data-testid="fortnight-digest-msg" role={fortnightMsg.ok ? "status" : "alert"} className={`block text-xs ${fortnightMsg.ok ? "text-emerald-700" : "text-red-700"}`}>{fortnightMsg.text}</span>}
             </span>
           </div>
           {/* mtg-c1 (R4, Umesh 2026-10-06: "Screen + 1 mail"): the 22:00 IST daily digest. Recipients are ERP
