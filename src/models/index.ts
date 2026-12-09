@@ -1986,6 +1986,9 @@ const DefaultsSchema = new Schema({
   digest_only_approval_mails: { type: Boolean, default: false },
   // -357: on/off for the 22:00 scheduled digest (Publish now is not affected). Default ON.
   digest_enabled: { type: Boolean, default: true },
+  // fixed-heads (goal-00, 2026-12-09): may a cost form name a NEW head ("Others (add a new head)")? Default ON = today's
+  // behaviour (QA-1977 / Q-1006a). OFF: heads come only from Admin > Master Lists > Cost Categories.
+  cost_head_typing: { type: Boolean, default: true },
   // erp06: the dates the Target vs actual report reads (Manish's fortnightly line), as "YYYY-MM-DD,YYYY-MM-DD".
   // A STRING for the same reason as digest_recipients: getDefaults() merges only number/string/boolean fields.
   report_checkpoints: { type: String, default: "" },

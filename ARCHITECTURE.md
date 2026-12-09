@@ -668,6 +668,19 @@ None of the new fields is money, so they are outside `INVOICE_MONEY_FIELDS`, unm
 Raised. Paid is not gated on a Yes. The eligible, passed and certified counts were already on the batch
 Overview (QA-750 keeps them as separate rows on purpose), so this work adds no fourth copy.
 
+### 3.0m "May a cost form add a new head?" - one switch, one door, one picker (fixed-heads, goal-00 9 Dec)
+
+`Defaults.cost_head_typing` (default true; a missing field counts as ON = the QA-1977 / Q-1006a behaviour). It is read
+in exactly two places: the SERVER door, `POST /api/costs` (`new_subhead` with the switch OFF is a 400 that names
+Admin > Master Lists > Cost Categories, checked before the name rules), and the ONE picker both cost forms share,
+`CostHeadPicker` via `useCostHeadTyping()` (`components/ui.tsx`): OFF hides "Others (add a new head)" and any bare
+Others/Misc head (the selected row stays, so an old entry still shows where it sits). Do not add a per-form copy.
+A pending-request edit already refuses `new_subhead` (`lib/approvals.ts`), and a request parked before the switch
+went OFF still replays as before (a deliberate door: it already needs a second approver). Admin-only through
+`defaults.manage`; the checkbox sits in Admin > Defaults > Client contract & uploads and SAVES ITSELF, sending only this
+field - the section Saves strip it (as `digest_enabled`, -358), or a page loaded earlier would silently turn it back ON.
+While the picker has not read the switch yet it offers no new-head route. Turning it OFF on live is Umesh's decision. Suite: `scripts/e2e-cost-head-dropdown.mjs` FH0-FH6, U-FH.
+
 ### 3.0i "Is this a valid new cost entry?" — one check, two doors (-352, Umesh 12 Nov: Edit beside Withdraw)
 
 A new cost entry reaches the server through two doors, and they must accept exactly the same entries:

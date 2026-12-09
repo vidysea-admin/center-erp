@@ -220,6 +220,39 @@ try {
       `got ${P3c.status} ${JSON.stringify(P3c.data).slice(0, 120)}`);
   } else ok("P3c [skipped]: this database has no bare Other head, so the bare-Other arm has nothing to drive (not a pass of the guard)", true);
 
+  // ---- fixed-heads (goal-00, 2026-12-09): an Admin Defaults switch, ON by default (today's behaviour) ----------
+  // OFF means nobody types a new head on a cost form: the server refuses new_subhead (400) and says an Admin adds heads
+  // in Admin > Master Lists > Cost Categories; filing under a listed head is untouched. Turning it OFF on live is Umesh's.
+  const typingSwitch = (cookie, v) => req(cookie, "PUT", "/api/defaults", { cost_head_typing: v });
+  try {
+    await typingSwitch(admin, true); // a killed earlier run must not leave the switch OFF for this one
+    const dflt = (await req(admin, "GET", "/api/defaults")).data?.item ?? {};
+    ok("FH0 default: the cost-head typing switch is served and ON by default", dflt.cost_head_typing === true, `got ${JSON.stringify(dflt.cost_head_typing)}`);
+    const junk = await typingSwitch(admin, "no");
+    ok("FH1 type: the switch takes a real boolean only (\"no\" is a 400)", junk.status === 400, `got ${junk.status}`);
+    const opsFlip = await typingSwitch(ops, false);
+    ok("FH2 who: Operations cannot flip the switch (403)", opsFlip.status === 403, `got ${opsFlip.status}`);
+    const off = await typingSwitch(admin, false);
+    const seen = (await req(ops, "GET", "/api/defaults")).data?.item?.cost_head_typing;
+    ok("FH3 off: an Admin turns it OFF and every reader is served false", off.status === 200 && seen === false, `put ${off.status}, served ${JSON.stringify(seen)}`);
+    const nameOff = `ZZ B2 Fixed ${stamp}`;
+    const headsBefore = await rawCats.countDocuments({ name: nameOff });
+    const typedOps = await post(ops, { ...typedBody, note: TAG("fixed-ops"), new_subhead: nameOff });
+    const typedAdm = await post(admin, { ...typedBody, note: TAG("fixed-admin"), new_subhead: nameOff });
+    ok("FH4 refuse: with the switch OFF a typed new head is refused (400) for Operations and Admin alike, and says where heads are added",
+      [typedOps, typedAdm].every((r) => r.status === 400 && /Master Lists/i.test(String(r.data?.error)) && /Cost Categories/i.test(String(r.data?.error))),
+      `ops ${typedOps.status} ${JSON.stringify(typedOps.data).slice(0, 140)}; admin ${typedAdm.status}`);
+    ok("FH4b: those refusals created no head and no ledger row",
+      await rawCats.countDocuments({ name: nameOff }) === headsBefore && await rawCosts.countDocuments({ note: { $in: [TAG("fixed-ops"), TAG("fixed-admin")] } }) === 0);
+    const listed = await post(ops, row(H1, "fixed-listed"));
+    ok("FH5 listed: with the switch OFF a cost under a listed head still posts", listed.status >= 200 && listed.status < 300, `got ${listed.status} ${JSON.stringify(listed.data).slice(0, 120)}`);
+    const back = await typingSwitch(admin, true);
+    const again = await post(ops, { ...typedBody, note: TAG("fixed-again"), new_subhead: nameOff });
+    ok("FH6 on: turned back ON, a typed new head is accepted again (202, Pending)", back.status === 200 && again.status === 202, `put ${back.status}, post ${again.status}`);
+  } finally {
+    await typingSwitch(admin, true).catch(() => {});
+  }
+
   // ---- picker content ------------------------------------------------------------------------
   const retire = await req(admin, "PATCH", `/api/master-lists/cost-categories/${OFF.id}`, { active: false });
   const into = await post(admin, row(OFF, "into-retired"));
@@ -370,6 +403,61 @@ try {
     ok("U-ops: Operations sees the same two-level dropdown, no free-text box by default, and no ledger filter (the ledger is not theirs)",
       go.some((x) => x.group.startsWith(N.h1)) && (await o.page.locator(newBox).count()) === 0 && (await o.page.locator("select[data-cost-head-filter]").count()) === 0);
     await o.context.close();
+
+    // fixed-heads, Admin screen: the checkbox saves itself, and a section Save from a page loaded earlier never carries a
+    // stale copy of it (reviewer finding: the whole-form Save silently turned the switch back ON).
+    {
+      const ad = await asPage("admin@vidysea.com", (process.env.ADMIN_PASSWORD || (() => { throw new Error("ADMIN_PASSWORD env var is required (no default)"); })()));
+      await ad.page.goto(BASE + "/admin?tab=Defaults", { waitUntil: "networkidle" });
+      const box = ad.page.locator('[data-testid="cost-head-typing"]');
+      await box.waitFor({ timeout: 20000 }).catch(() => {});
+      const shownOn = (await box.count()) === 1 && await box.isChecked();
+      await box.click();
+      await ad.page.locator('[data-testid="cost-head-typing-msg"]').waitFor({ timeout: 10000 }).catch(() => {});
+      const afterClick = (await req(admin, "GET", "/api/defaults")).data?.item?.cost_head_typing;
+      await box.click();
+      await ad.page.locator('[data-testid="cost-head-typing-msg"]', { hasText: "can add" }).waitFor({ timeout: 10000 }).catch(() => {});
+      const afterSecond = (await req(admin, "GET", "/api/defaults")).data?.item?.cost_head_typing;
+      ok("U-FH admin: the Defaults checkbox shows ON by default and saves on each click (OFF, then ON again)",
+        shownOn && afterClick === false && afterSecond === true, JSON.stringify({ shownOn, afterClick, afterSecond }));
+      // the page now holds ON; another Admin turns it OFF; this page's Planning Save must not undo that
+      await req(admin, "PUT", "/api/defaults", { cost_head_typing: false });
+      const putSeen = ad.page.waitForResponse((r) => r.url().includes("/api/defaults") && r.request().method() === "PUT", { timeout: 15000 }).catch(() => null);
+      await ad.page.locator("section, div").filter({ has: ad.page.getByText("Planning defaults", { exact: false }) }).getByRole("button", { name: "Save" }).first().click();
+      await putSeen;
+      const afterStale = (await req(admin, "GET", "/api/defaults")).data?.item?.cost_head_typing;
+      ok("U-FH stale: a section Save from a page loaded earlier leaves the switch where another Admin put it (OFF)", afterStale === false, `got ${JSON.stringify(afterStale)}`);
+      await req(admin, "PUT", "/api/defaults", { cost_head_typing: true });
+      await ad.context.close();
+    }
+
+    // fixed-heads, rendered: with the switch OFF neither cost form offers a way to type a head - no "Others (add a new
+    // head)" choice and no bare Others/Misc head to pick - and the "no match" line points to the Admin instead.
+    const offPut = await req(admin, "PUT", "/api/defaults", { cost_head_typing: false });
+    try {
+      const noNewRoute = (page) => page.locator(pickerSel).first().evaluate((s) =>
+        !Array.from(s.options).some((o) => o.value === "__new_head__" || /^(others?|misc|miscellaneous)\b/i.test((o.textContent ?? "").trim())));
+      const of = await asPage("ops@vidysea.com", PW);
+      await of.page.goto(BASE + "/costs", { waitUntil: "networkidle" });
+      await waitForHead(of.page, N.h1);
+      await of.page.waitForTimeout(800);
+      const costsClean = await noNewRoute(of.page);
+      await of.page.locator('input[aria-label="Search cost heads"]').fill("zz-no-such-head");
+      const hint = await of.page.locator("p.text-amber-700", { hasText: "No cost head matches" }).first().textContent({ timeout: 5000 }).catch(() => "");
+      ok("U-FH costs: switch OFF - the /costs picker offers no Others / new-head route, and 'no match' says to ask an Admin",
+        offPut.status === 200 && costsClean && /admin/i.test(String(hint)) && !/choose Others/i.test(String(hint)), `put ${offPut.status}, clean ${costsClean}, hint ${JSON.stringify(hint)}`);
+      await of.context.close();
+      if (batch?._id) {
+        const bf = await asPage("admin@vidysea.com", (process.env.ADMIN_PASSWORD || (() => { throw new Error("ADMIN_PASSWORD env var is required (no default)"); })()));
+        await bf.page.goto(BASE + `/batches/${batch._id}?tab=Costs`, { waitUntil: "networkidle" });
+        await waitForHead(bf.page, N.h1);
+        await bf.page.waitForTimeout(800);
+        ok("U-FH batch: switch OFF - the batch Costs tab picker offers no Others / new-head route either", await noNewRoute(bf.page));
+        await bf.context.close();
+      }
+    } finally {
+      await req(admin, "PUT", "/api/defaults", { cost_head_typing: true }).catch(() => {});
+    }
   }
   // Approved takeover safeguard closure: forced queue, effective-policy CAS and recovery.
   const capId = new ObjectId(H1.id);

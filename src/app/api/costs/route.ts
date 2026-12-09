@@ -9,6 +9,7 @@ import { audit } from "@/lib/audit";
 import { coerceExtras } from "@/app/api/master-lists/[list]/route";
 import { Types } from "mongoose";
 import { normalizeCostHeadName, costHeadNameProblem } from "@/lib/validate";
+import { getDefaults } from "@/lib/defaults";
 
 export const GET = apiHandler(async (req: NextRequest) => {
   await dbConnect();
@@ -194,6 +195,11 @@ async function postCostEntry(user: Awaited<ReturnType<typeof requireUser>>, body
   // two letters. Same rule and words as the form (lib/validate.ts). Applies to an Admin naming a head
   // here as much as to anyone.
   const proposed = normalizeCostHeadName(body.new_subhead);
+  // fixed-heads (goal-00, 2026-12-09): an Admin can switch the naming route off (Admin > Defaults, default ON). Then
+  // a cost is filed only under a listed head - checked before the name rules so the refusal says the real reason.
+  if (proposed && (await getDefaults()).cost_head_typing === false) {
+    throw new HttpError(400, "New cost heads cannot be added from a cost form. Pick a head from the list; if the right one is missing, ask an Admin to add it in Admin > Master Lists > Cost Categories.");
+  }
   const nameProblem = costHeadNameProblem(proposed);
   if (proposed && nameProblem) throw new HttpError(400, nameProblem);
   // An Admin used to create the head here APPROVED at once (Umesh, 2026-09-07: the Admins were the

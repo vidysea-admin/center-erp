@@ -74,6 +74,9 @@ export type AppDefaults = {
   // -357 (Manish 2026-12-03): on/off for the 22:00 scheduled digest. OFF stops only the scheduled tick; the list and
   // Publish now are untouched. Default ON, so a document without the field behaves as before.
   digest_enabled: boolean;
+  // fixed-heads (goal-00, 2026-12-09): ON (default) = a cost form may name a new head, as today; OFF = a cost can only
+  // be filed under a head already in Admin > Master Lists > Cost Categories (the server refuses new_subhead).
+  cost_head_typing: boolean;
   // erp06: checkpoint dates for the Target vs actual certified report, "YYYY-MM-DD" comma-separated, sorted.
   report_checkpoints: string;
 };
@@ -142,6 +145,7 @@ export const DEFAULT_VALUES: AppDefaults = {
   digest_recipients: "",
   digest_only_approval_mails: false,
   digest_enabled: true,
+  cost_head_typing: true,
   report_checkpoints: "",
 };
 

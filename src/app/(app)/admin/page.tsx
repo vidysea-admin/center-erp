@@ -1594,6 +1594,8 @@ function DefaultsTab({ error, setError }: any) {
   // -358: the digest on/off switch saves on its own click (only that one field), so it needs its own busy/result state,
   // the last "Digest only" value the server holds (an unsaved change to it locks the switch), and the section-save flag
   const [digestBusy, setDigestBusy] = useState(false);
+  const [typingBusy, setTypingBusy] = useState(false);
+  const [typingMsg, setTypingMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [digestMsg, setDigestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [savedDigestOnly, setSavedDigestOnly] = useState(false);
   const [sectionSaving, setSectionSaving] = useState(false);
@@ -1613,7 +1615,8 @@ function DefaultsTab({ error, setError }: any) {
     const withCheckpoints = own === true; // `onClick={save}` passes the click event - only the explicit `true` counts
     setError(""); setDigestMsg(null); setSectionSaving(true);
     try {
-      const { digest_enabled: _switchSavesItself, report_checkpoints: typedCheckpoints, ...rest } = form;
+      // fixed-heads: cost_head_typing saves itself too (reviewer: a stale copy here re-opened the switch silently)
+      const { digest_enabled: _switchSavesItself, cost_head_typing: _typingSavesItself, report_checkpoints: typedCheckpoints, ...rest } = form;
       const body = withCheckpoints ? { ...rest, report_checkpoints: typedCheckpoints } : rest;
       await api("/api/defaults", { method: "PUT", json: body });
       const d = await api("/api/defaults");
@@ -1821,6 +1824,25 @@ function DefaultsTab({ error, setError }: any) {
             <span>
               <span className="font-medium">Send emails (approvals, confirmations, team alerts)</span>
               <span className="block text-xs text-gray-500">Off: every send is skipped and recorded as skipped. Sending also stays off until the mail credentials are configured on the server.</span>
+            </span>
+          </label>
+          {/* fixed-heads (goal-00, 2026-12-09): ON (default) is today's behaviour. Saves on the click and sends ONLY this
+              field, so a section Save can never carry a stale copy of it (same reason as the digest switch, -358). */}
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5" data-testid="cost-head-typing" checked={form.cost_head_typing !== false} disabled={typingBusy}
+              onChange={async (e) => {
+                const next = e.target.checked; setTypingBusy(true); setTypingMsg(null);
+                try {
+                  await api("/api/defaults", { method: "PUT", json: { cost_head_typing: next } });
+                  setForm((f: any) => ({ ...f, cost_head_typing: next }));
+                  setTypingMsg({ ok: true, text: next ? "Saved: cost forms can add a new head." : "Saved: cost forms offer listed heads only." });
+                } catch (err: any) { setTypingMsg({ ok: false, text: err.message }); }
+                finally { setTypingBusy(false); }
+              }} />
+            <span>
+              <span className="font-medium">Let people add a new cost head from a cost form</span>
+              <span className="block text-xs text-gray-500">On (default): a cost form offers &quot;Others (add a new head)&quot;; the new head waits for a second approver. Off: a cost can only be filed under a head already in Master Lists &gt; Cost Categories, and only an Admin adds heads there. Saves as soon as you click it.</span>
+              {typingMsg && <span data-testid="cost-head-typing-msg" className={"block text-xs " + (typingMsg.ok ? "text-green-700" : "text-red-700")}>{typingMsg.text}</span>}
             </span>
           </label>
           {/* -357 (Manish 2026-12-03): on/off for the 22:00 digest. Off stops only the scheduled mail. */}

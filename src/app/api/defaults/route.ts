@@ -48,6 +48,9 @@ export const PUT = apiHandler(async (req: NextRequest) => {
   if (body.digest_enabled !== undefined && typeof body.digest_enabled !== "boolean") {
     throw new HttpError(400, "digest_enabled must be a boolean.");
   }
+  if (body.cost_head_typing !== undefined && typeof body.cost_head_typing !== "boolean") {
+    throw new HttpError(400, "cost_head_typing must be a boolean.");
+  }
   // erp06: the Target vs actual checkpoints - real calendar dates only, stored sorted and de-duplicated.
   if (body.report_checkpoints !== undefined) {
     if (typeof body.report_checkpoints !== "string") throw new HttpError(400, "report_checkpoints must be text: dates as YYYY-MM-DD, separated by commas.");
@@ -142,6 +145,8 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     "digest_recipients", "digest_only_approval_mails",
     // -357: on/off for the 22:00 scheduled digest
     "digest_enabled",
+    // fixed-heads: may a cost form name a new head (default ON)
+    "cost_head_typing",
     // erp06: Target vs actual checkpoints (validated and normalised above)
     "report_checkpoints",
   ]) {

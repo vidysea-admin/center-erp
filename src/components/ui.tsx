@@ -315,16 +315,38 @@ export function Field({ label, children, required }: { label: string; children: 
 // Where the head list has a real Other head that row already does this (QA-2482); where it has none,
 // `allowNew` appends an "Others (add a new head)" choice so the route exists in every deployment.
 // It is a sentinel, not a head: `costHeadPayload` strips it before anything is posted.
+// fixed-heads (goal-00, 2026-12-09): the Admin Defaults switch "cost_head_typing" (default ON). Read here, once per
+// picker, so both cost forms obey it without each fetching it. Until the answer arrives it is null and the picker
+// offers no new-head route (so it cannot be chosen and then vanish); a failed read falls back to ON, today's
+// behaviour - the server refuses a typed head anyway when the switch is OFF.
+export function useCostHeadTyping(): boolean | null {
+  const [on, setOn] = useState<boolean | null>(null); // null = not known yet: offer no new-head route until it is
+  useEffect(() => {
+    let live = true;
+    api("/api/defaults").then((d: any) => { if (live) setOn(d?.item?.cost_head_typing !== false); }).catch(() => { if (live) setOn(true); });
+    return () => { live = false; };
+  }, []);
+  return on;
+}
+
 export function CostHeadPicker({ cats, value, onChange, required, allowNew }: {
   cats: any[]; value: unknown; onChange: (id: string) => void; required?: boolean; allowNew?: boolean;
 }) {
   const [q, setQ] = useState("");
+  // fixed-heads: with typing OFF there is no route to a new head - no "Others (add a new head)" and no bare
+  // Others/Misc head (choosing it only opens the naming box). An old entry already filed there keeps showing it.
+  const typingState = useCostHeadTyping();
+  const typing = typingState === true;
+  // the switch read OFF while the sentinel is the value (chosen in another tab's state, or restored): drop it, so the
+  // form neither shows a stale choice nor keeps the naming box open
+  useEffect(() => { if (typingState === false && String(value ?? "") === NEW_COST_HEAD) onChange(""); }, [typingState, value]); // eslint-disable-line react-hooks/exhaustive-deps
   // mtg-b2 R6: the posting list offers only heads a cost can be filed under. The master list carries
   // the inactive ones too (the Finance filter needs them for old entries) and the server refuses a
   // cost on one (409), so offering it here was a choice that could only fail. The head currently
   // selected stays, as offerable() does (src/lib/client.ts), so an old entry being edited still shows
   // where it sits. Here and not at the two call sites, because there are two cost forms (QA-1978).
-  const all = (cats ?? []).filter((c: any) => c?.active !== false || (!!value && String(c?._id) === String(value)));
+  const all = (cats ?? []).filter((c: any) => c?.active !== false || (!!value && String(c?._id) === String(value)))
+    .filter((c: any) => typingState !== false || !OTHER_HEAD_RE.test(String(c?.name ?? "").trim()) || (!!value && String(c?._id) === String(value)));
   const parentIdOf = (c: any) => String(c?.parent?._id ?? c?.parent ?? "");
   const term = q.trim().toLowerCase();
 
@@ -366,10 +388,12 @@ export function CostHeadPicker({ cats, value, onChange, required, allowNew }: {
       <select className={inputCls} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} required={required}>
         <option value="">Select...</option>
         <CostHeadOptions cats={shown} />
-        {allowNew && !hasOtherCostHead(all) && <option value={NEW_COST_HEAD}>Others (add a new head)</option>}
+        {allowNew && typing && !hasOtherCostHead(all) && <option value={NEW_COST_HEAD}>Others (add a new head)</option>}
       </select>
       {term && matchCount === 0 && (
-        <p className="mt-1 text-xs text-amber-700">No cost head matches &quot;{q}&quot;. Clear the search, or choose Others to add a new head.</p>
+        <p className="mt-1 text-xs text-amber-700">No cost head matches &quot;{q}&quot;. {typing
+          ? "Clear the search, or choose Others to add a new head."
+          : "Clear the search. If the head you need is not in the list, ask an Admin to add it in Admin > Master Lists > Cost Categories."}</p>
       )}
     </>
   );
