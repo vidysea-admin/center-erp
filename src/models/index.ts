@@ -2013,6 +2013,9 @@ const DefaultsSchema = new Schema({
   // erp06: the dates the Target vs actual report reads (Manish's fortnightly line), as "YYYY-MM-DD,YYYY-MM-DD".
   // A STRING for the same reason as digest_recipients: getDefaults() merges only number/string/boolean fields.
   report_checkpoints: { type: String, default: "" },
+  // erp06-plan (9 Dec): Manish's plan places a batch on the line at its ASSESSMENT date, one week after
+  // training ends (the sheet uses planned end + 6 days). 0 = place it at the planned end.
+  cert_track_assessment_days: { type: Number, default: 6 },
   // Client-contract counting rules, confirmed by Manish 2026-08-12.
   // "Appeared" is NOT reduced by absentees — the client counts everyone who reached assessment
   // stage. Kept as a toggle because it is a contract term, not a scheme rule, and the next

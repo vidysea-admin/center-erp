@@ -8939,28 +8939,36 @@ export function targetCertifiedOf(raw: unknown): number | null | undefined {
 }
 
 // For each centre in scope and each checkpoint date D (an IST calendar day):
-//   planned = the target_certified of that centre's batches whose planned_end falls on or before D;
-//   actual  = Pass results on that centre's batches whose assessed_on falls on or before D;
+//   planned = the target_certified of that centre's batches ASSESSED (planned_end + cert_track_assessment_days,
+//             Manish's sheet: 6) on or before D;
+//   actual  = Pass results on that centre's batches WITH A TARGET whose assessed_on falls on or before D (like
+//             with like, as the sheet's per-centre column; Passes on batches with no target -> passes_outside_plan);
 //   gap     = actual - planned (negative = behind plan).
 // Cancelled batches count on neither side. A Pass with no assessed_on cannot be placed on the line, so it is
 // counted in undated_passes rather than guessed; a batch with a target but no planned_end in batches_without_end. Results recorded outside the ERP (for example the sheet's
-// 265 already certified) are not in it at all - the note says so.
+// 265 already certified) are not in it at all - the note says so. A centre with no target on any batch is not a
+// row (9 Dec, Umesh: only the running centres - Basti, Muzaffarnagar, Gurugram - are on the plan).
 export async function certificationTrack(scope: Record<string, unknown> = {}) {
-  const checkpoints = parseCheckpoints((await getDefaults()).report_checkpoints).dates;
+  const defaults = await getDefaults();
+  const checkpoints = parseCheckpoints(defaults.report_checkpoints).dates;
+  const lagDays = Number.isInteger(defaults.cert_track_assessment_days) && defaults.cert_track_assessment_days >= 0 ? defaults.cert_track_assessment_days : 6;
   const DAY = 24 * 60 * 60 * 1000;
   const ends = checkpoints.map((d) => Date.parse(`${d}T00:00:00+05:30`) + DAY); // first instant AFTER day D, IST
   const batches = await Batch.find({ ...scope, status: { $ne: "Cancelled" } })
     .select("location target_certified planned_end").lean<any[]>();
-  const byLoc = new Map<string, { planned: number[]; actual: number[]; undated_passes: number; batches: number; batches_without_target: number; batches_without_end: number }>();
+  const byLoc = new Map<string, { planned: number[]; actual: number[]; undated_passes: number; passes_outside_plan: number; batches: number; batches_without_target: number; batches_without_end: number; targets: number }>();
   const locOfBatch = new Map<string, string>();
+  const targeted = new Set<string>();
   for (const b of batches) {
     const l = String(b.location);
     locOfBatch.set(String(b._id), l);
-    if (!byLoc.has(l)) byLoc.set(l, { planned: ends.map(() => 0), actual: ends.map(() => 0), undated_passes: 0, batches: 0, batches_without_target: 0, batches_without_end: 0 });
+    if (!byLoc.has(l)) byLoc.set(l, { planned: ends.map(() => 0), actual: ends.map(() => 0), undated_passes: 0, passes_outside_plan: 0, batches: 0, batches_without_target: 0, batches_without_end: 0, targets: 0 });
     const row = byLoc.get(l)!;
     row.batches++;
     if (typeof b.target_certified !== "number") { row.batches_without_target++; continue; }
-    const pe = b.planned_end ? new Date(b.planned_end).getTime() : NaN;
+    row.targets++;
+    targeted.add(String(b._id));
+    const pe = b.planned_end ? new Date(b.planned_end).getTime() + lagDays * DAY : NaN;
     // Review (erp06): a target with no planned end cannot be placed on the line - counted, never silently dropped.
     if (!Number.isFinite(pe)) { row.batches_without_end++; continue; }
     ends.forEach((e, i) => { if (Number.isFinite(pe) && pe < e) row.planned[i] += b.target_certified; });
@@ -8971,14 +8979,16 @@ export async function certificationTrack(scope: Record<string, unknown> = {}) {
   for (const p of passes) {
     const row = byLoc.get(locOfBatch.get(String(p.batch)) ?? "");
     if (!row) continue;
+    if (!targeted.has(String(p.batch))) { row.passes_outside_plan++; continue; }
     const at = p.assessed_on ? new Date(p.assessed_on).getTime() : NaN;
     if (!Number.isFinite(at)) { row.undated_passes++; continue; }
     ends.forEach((e, i) => { if (at < e) row.actual[i]++; });
   }
-  const locs = await Location.find({ _id: { $in: [...byLoc.keys()] } }).select("code name").lean<any[]>();
+  const planLocs = [...byLoc.keys()].filter((k) => byLoc.get(k)!.targets > 0);
+  const locs = await Location.find({ _id: { $in: planLocs } }).select("code name").lean<any[]>();
   const rows = locs
     .map((l) => {
-      const r = byLoc.get(String(l._id))!;
+      const { targets: _t, ...r } = byLoc.get(String(l._id))!;
       return { location: { _id: String(l._id), code: l.code, name: l.name }, ...r, gap: r.actual.map((a, i) => a - r.planned[i]) };
     })
     .sort((a, b) => String(a.location.name).localeCompare(String(b.location.name)));
@@ -8986,13 +8996,16 @@ export async function certificationTrack(scope: Record<string, unknown> = {}) {
   const tp = sum("planned"), ta = sum("actual");
   return {
     checkpoints,
+    assessment_days: lagDays,
     rows,
     total: { planned: tp, actual: ta, gap: ta.map((a, i) => a - tp[i]),
       undated_passes: rows.reduce((s, r) => s + r.undated_passes, 0),
       batches_without_target: rows.reduce((s, r) => s + r.batches_without_target, 0),
-      batches_without_end: rows.reduce((s, r) => s + r.batches_without_end, 0) },
+      batches_without_end: rows.reduce((s, r) => s + r.batches_without_end, 0),
+      passes_outside_plan: rows.reduce((s, r) => s + r.passes_outside_plan, 0) },
+    centres_without_targets: byLoc.size - planLocs.length,
     note: checkpoints.length
-      ? "Planned: the certified targets of batches planned to end on or before each date. Actual: Pass results assessed on or before it, as recorded in the ERP; certifications recorded only outside the ERP are not counted. Cancelled batches are left out."
+      ? `Planned: the certified targets of batches whose assessment (planned end + ${lagDays} day${lagDays === 1 ? "" : "s"}) falls on or before each date. Actual: Pass results on those same batches, assessed on or before it, as recorded in the ERP; Passes on batches with no target and certifications recorded only outside the ERP are not counted. Only centres with at least one target are shown. Cancelled batches are left out.`
       : "No checkpoint dates are set. An Admin adds them under Admin, Defaults, Report checkpoints.",
   };
 }

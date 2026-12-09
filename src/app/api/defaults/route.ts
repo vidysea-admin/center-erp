@@ -65,6 +65,13 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     if (ck.bad) throw new HttpError(400, `"${ck.bad.slice(0, 40)}" is not a date. Write each checkpoint as YYYY-MM-DD, for example 2026-12-15, separated by commas.`);
     body.report_checkpoints = ck.dates.join(",");
   }
+  // erp06-plan: a whole number of days, 0 to 60
+  if (body.cert_track_assessment_days !== undefined) {
+    const v = body.cert_track_assessment_days;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 60) {
+      throw new HttpError(400, "Days from batch end to assessment must be a whole number from 0 to 60.");
+    }
+  }
   if (body.digest_recipients !== undefined && typeof body.digest_recipients !== "string") {
     throw new HttpError(400, "digest_recipients must be text: email addresses separated by commas.");
   }
@@ -157,7 +164,7 @@ export const PUT = apiHandler(async (req: NextRequest) => {
     // trainer-pay #6: the three trainer payment type names (validated above)
     "trainer_pay_types",
     // erp06: Target vs actual checkpoints (validated and normalised above)
-    "report_checkpoints",
+    "report_checkpoints", "cert_track_assessment_days",
   ]) {
     if (body[f] !== undefined) set[f] = body[f];
   }
