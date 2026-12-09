@@ -650,6 +650,24 @@ Planned at date D is the sum of the targets of non-cancelled batches whose `plan
 is the Passes with `assessed_on` on or before D. A target-only save is allowed on a closed batch, the same
 carve-out the budget has.
 
+### 3.0l "Where is this invoice stuck?" - the party billed and NSDC's verdict (invoice-chain #1-#4, goal-00 9 Dec)
+
+From the Shubhi + Manish call: an invoice is raised to a party, NSDC says Yes, No or Pending (a No has a
+reason), a Yes has an approval date, and the money has an expected date. The batch closes on payment
+(Rule 52, unchanged). Built from the draft spec before Shubhi's sign-off; each guess is marked
+[ASSUMPTION] in the code and the commit.
+
+| Concern | The one place |
+|---|---|
+| The billed party list (name, GSTIN, address; Admin-only writes, no delete) | `Party` (models) via `master-lists/parties` |
+| Refuse a verdict before Raised, a No with no reason, a Yes with no date | `assertInvoiceChainPatch` (lib/rules.ts), called by `updateInvoiceChecked` |
+| The four home counts: to raise, waiting for NSDC, NSDC said No, approved and payment awaited | `invoiceChainCounts` (lib/rules.ts), read by `/api/home` as `queues.invoice_chain` |
+
+`Invoice.nsdc_status` has no default: a missing value (every invoice from before this) reads as Pending.
+None of the new fields is money, so they are outside `INVOICE_MONEY_FIELDS`, unmasked, and not frozen after
+Raised. Paid is not gated on a Yes. The eligible, passed and certified counts were already on the batch
+Overview (QA-750 keeps them as separate rows on purpose), so this work adds no fourth copy.
+
 ### 3.0i "Is this a valid new cost entry?" — one check, two doors (-352, Umesh 12 Nov: Edit beside Withdraw)
 
 A new cost entry reaches the server through two doors, and they must accept exactly the same entries:

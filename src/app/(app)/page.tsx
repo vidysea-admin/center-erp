@@ -368,6 +368,17 @@ export default function HomePage() {
 
         {q.invoices_pending && (
         <Section maxRows={5} title={`Invoices Pending (${q.invoices_pending.length})`} titleHref="/costs?tab=Invoices" actions={<Link href="/costs?tab=Invoices"><Btn kind="ghost" small>Invoices</Btn></Link>}>
+          {/* invoice-chain (goal-00 9 Dec): where every open invoice is stuck - counts only, never money. */}
+          {q.invoice_chain && (
+            <div className="mb-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4" data-invoice-chain>
+              {([["to_raise", "To raise"], ["nsdc_pending", "Waiting for NSDC"], ["nsdc_rejected", "NSDC said No"], ["payment_awaited", "Approved, payment awaited"]] as const).map(([k, label]) => (
+                <div key={k} data-invoice-chain-count={k} className="rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5">
+                  <div className="text-gray-500">{label}</div>
+                  <div className="text-base font-semibold">{q.invoice_chain[k] ?? 0}</div>
+                </div>
+              ))}
+            </div>
+          )}
           {q.invoices_pending.length === 0 ? <p className="text-sm text-gray-400">No invoices waiting.</p> : (
             <ul className="divide-y divide-gray-100 text-sm">
               {q.invoices_pending.map((i: any) => (

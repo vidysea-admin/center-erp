@@ -3,7 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireRole, HttpError, readJson } from "@/lib/authz";
 import { hasPermission, FINANCE_VIEW, maskCostCategoryMoneyList, requireFinance, COST_CATEGORY_MONEY_FIELDS, COST_CATEGORY_PREAPPROVAL_FIELDS } from "@/lib/permissions";
 import type { SessionUser } from "@/auth";
-import { ApprovalRequest, CostCategory, DropReason, FailureReason, JobRole, Location, Mobiliser, MOBILISER_PLACEHOLDER_RATE, Scheme, SCHEME } from "@/models";
+import { ApprovalRequest, CostCategory, DropReason, FailureReason, JobRole, Location, Mobiliser, MOBILISER_PLACEHOLDER_RATE, Party, Scheme, SCHEME } from "@/models";
 import { requireHeadApproval } from "@/lib/approvals";
 import { Types } from "mongoose";
 
@@ -14,19 +14,22 @@ const LISTS: Record<string, any> = {
   "job-roles": JobRole, "schemes": Scheme,
   // #7/#8/#9 (Umesh, 8 Dec): who brings students in, by centre, at a rate per student.
   "mobilisers": Mobiliser,
+  // invoice-chain (goal-00 9 Dec): who an invoice is raised to.
+  "parties": Party,
 };
 // Per-list extra writable fields on top of name/active — everything else is dropped.
 const EXTRA_FIELDS: Record<string, string[]> = {
   "schemes": ["code", "total_hours", "min_required_hours", "amount_received"],
   "job-roles": ["code"],
   "mobilisers": ["phone", "rate", "locations"],
+  "parties": ["gstin", "address"],
   // QA-1828 (CEO): head → subhead → description, with the pre-approval rule on the head.
   "cost-categories": ["code", "parent", "description", "head_type", "budget", "pre_approved", "pre_approved_amount", "pre_approved_basis", "pre_approved_unit", "pre_approved_min_billable"],
 };
 // Which of those extras are NOT numbers. Everything else in EXTRA_FIELDS is coerced with Number()
 // and refused if it is not finite — the original code special-cased the single field named "code",
 // which stopped being enough the moment a list had a parent id, a description and a boolean.
-const TEXT_FIELDS = new Set(["code", "parent", "description", "head_type", "pre_approved_basis", "pre_approved_unit", "phone"]);
+const TEXT_FIELDS = new Set(["code", "parent", "description", "head_type", "pre_approved_basis", "pre_approved_unit", "phone", "gstin", "address"]);
 const BOOL_FIELDS = new Set(["pre_approved"]);
 
 export const GET = apiHandler(async (req: NextRequest, ctx: { params: Promise<{ list: string }> }) => {

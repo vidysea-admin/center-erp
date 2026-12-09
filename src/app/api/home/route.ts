@@ -3,7 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, locationFilter, isScoped } from "@/lib/authz";
 import { Batch, BatchMember, Candidate, DailyLog, FollowUpAction, GovtAttendanceRow, Invoice, Location, LocationTarget, Program, SheetChange, Trainer, TrainerRequest, User } from "@/models";
 import { Types } from "mongoose";
-import { ACTIVE_BATCH_STATUSES, addDays, dayStart, istToday, missingLogQueue, trainerForLogin } from "@/lib/rules";
+import { ACTIVE_BATCH_STATUSES, addDays, dayStart, invoiceChainCounts, istToday, missingLogQueue, trainerForLogin } from "@/lib/rules";
 import { getDefaults } from "@/lib/defaults";
 import { maskSheetChange, followUpVisibleTo } from "@/lib/sync";
 import { isAdminOrOps } from "@/lib/roles";
@@ -394,6 +394,9 @@ export const GET = apiHandler(async () => {
       : [],
     canSeeInvoiceMoney,
   );
+  const invoiceChain = isAdminOrOps(user.role)
+    ? await invoiceChainCounts(isScoped(user) ? { batch: { $in: await Batch.find(locationFilter(user)).distinct("_id") } } : undefined)
+    : null;
 
   // Queue 7: signups waiting on an Admin (2026-08-12). These were only visible if you
   // happened to open Admin → Users, so the person who has to act never saw them. Full
@@ -475,6 +478,8 @@ export const GET = apiHandler(async () => {
         sheet_changes: openChanges,
         follow_ups: followUps,
         invoices_pending: invoices,
+        // invoice-chain (goal-00 9 Dec): counts only, no money - same audience as the queue above.
+        invoice_chain: invoiceChain,
       }),
     },
     thresholds: { amber: defaults.attendance_gap_amber, red: defaults.attendance_gap_red },

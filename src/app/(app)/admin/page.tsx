@@ -1257,9 +1257,9 @@ function Approvals({ error, setError }: any) {
 function MasterLists({ error, setError }: any) {
   // QA-118/119 (15/08): job roles and schemes join the editable masters. Schemes carry
   // the hours-and-money facts (Manish's data) that make the assessment threshold honest.
-  const [lists, setLists] = useState<any>({ "cost-categories": [], "drop-reasons": [], "job-roles": [], "schemes": [], "mobilisers": [] });
+  const [lists, setLists] = useState<any>({ "cost-categories": [], "drop-reasons": [], "job-roles": [], "schemes": [], "mobilisers": [], "parties": [] });
   const [names, setNames] = useState<any>({});
-  const TITLES: Record<string, string> = { "cost-categories": "Cost Categories", "drop-reasons": "Drop Reasons", "job-roles": "Job Roles", "schemes": "Schemes (hours & amount)", "mobilisers": "Mobilisers" };
+  const TITLES: Record<string, string> = { "cost-categories": "Cost Categories", "drop-reasons": "Drop Reasons", "job-roles": "Job Roles", "schemes": "Schemes (hours & amount)", "mobilisers": "Mobilisers", "parties": "Parties (invoices billed to)" };
 
   const load = () => Promise.all(
     Object.keys(lists).map((l) => api(`/api/master-lists/${l}`).then((d) => ({ l, items: d.items }))),
@@ -1283,6 +1283,8 @@ function MasterLists({ error, setError }: any) {
             <CostHeads items={items} reload={load} setError={setError} />
           ) : list === "mobilisers" ? (
             <Mobilisers items={items} reload={load} setError={setError} />
+          ) : list === "parties" ? (
+            <Parties items={items} reload={load} setError={setError} />
           ) : list === "schemes" ? (
             <div className="mb-3 overflow-x-auto">
               <table className="w-full text-sm">
@@ -1302,7 +1304,7 @@ function MasterLists({ error, setError }: any) {
           )}
           {/* Cost heads carry their own Add form — a bare name box cannot say which head a subhead
               belongs under, and a subhead created without a parent is a head nobody meant to make. */}
-          {list !== "cost-categories" && list !== "mobilisers" && (
+          {list !== "cost-categories" && list !== "mobilisers" && list !== "parties" && (
             <div className="flex gap-2">
               <input className={inputCls} placeholder="New entry…" value={names[list] ?? ""} onChange={(e) => setNames({ ...names, [list]: e.target.value })} />
               <Btn small feedback resetKey={names[list] ?? ""} onClick={() => add(list)} disabled={!names[list]}>Add</Btn>
@@ -1310,6 +1312,41 @@ function MasterLists({ error, setError }: any) {
           )}
         </Section>
       ))}
+    </div>
+  );
+}
+
+// invoice-chain (goal-00 9 Dec): who an invoice is raised to - name, GSTIN, address. The batch Closure tab's
+// "Billed to" pick offers the active rows. No delete: a party once billed is history; untick Active instead.
+function Parties({ items, reload, setError }: { items: any[]; reload: () => void; setError: (s: string) => void }) {
+  const [f, setF] = useState<any>({ name: "", gstin: "", address: "" });
+  async function add() {
+    try { await api("/api/master-lists/parties", { method: "POST", json: f }); setF({ name: "", gstin: "", address: "" }); reload(); }
+    catch (e: any) { setError(e.message); throw e; }
+  }
+  async function toggle(p: any) {
+    try { await api(`/api/master-lists/parties/${p._id}`, { method: "PATCH", json: { active: p.active === false } }); reload(); }
+    catch (e: any) { setError(e.message); }
+  }
+  return (
+    <div className="mb-3" data-testid="parties-section">
+      {items.length === 0 && <p className="mb-2 text-xs text-gray-500">No parties yet. Add one below.</p>}
+      <ul className="space-y-1 text-sm">
+        {items.map((p: any) => (
+          <li key={p._id} className="flex items-center justify-between gap-2 rounded border border-gray-100 px-2 py-1">
+            <span className={p.active === false ? "text-gray-400 line-through" : ""}>
+              {p.name}{p.gstin ? <span className="text-xs text-gray-500"> · {p.gstin}</span> : null}{p.address ? <span className="text-xs text-gray-500"> · {p.address}</span> : null}
+            </span>
+            <Btn small kind="ghost" onClick={() => toggle(p)}>{p.active === false ? "Make active" : "Make inactive"}</Btn>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 grid gap-2 rounded border border-gray-200 p-2 md:grid-cols-3">
+        <input data-testid="party-new-name" className={inputCls} placeholder="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <input className={inputCls} placeholder="GSTIN (optional)" value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value })} />
+        <input className={inputCls} placeholder="Address (optional)" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} />
+        <div className="md:col-span-3"><Btn small feedback resetKey={JSON.stringify(f)} onClick={add} disabled={!f.name.trim()} testId="party-add">Add party</Btn></div>
+      </div>
     </div>
   );
 }

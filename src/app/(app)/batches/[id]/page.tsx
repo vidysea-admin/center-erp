@@ -3882,6 +3882,15 @@ function ClosureFileSlot({ label, value, onUpload, disabled }: any) {
   );
 }
 
+// invoice-chain review: the status presses carry only the invoice's own money fields. The party and NSDC's
+// verdict have their own Save buttons, so an unsaved edit there is never posted (or parked in an approval
+// request) by a Mark Raised / Mark Paid press.
+function invoiceMoneyPatch(f: any) {
+  const out: Record<string, unknown> = {};
+  for (const k of ["amount", "invoice_no", "raised_on", "paid_on", "file", "received_amount", "receipt_ref"]) if (f?.[k] !== undefined) out[k] = f[k];
+  return out;
+}
+
 function ClosureTab({ batchId, batch, role, error, setError, onChanged }: any) {
   // QA-1825: the invoice controls below used to render for `["Admin","Operations"]`. Raising and
   // paying an invoice is now `finance.approve` (api/batches/[id]/invoice/route.ts), so the buttons
@@ -3914,6 +3923,12 @@ function ClosureTab({ batchId, batch, role, error, setError, onChanged }: any) {
   const closureFormDirtyKeys = useRef(new Set<string>());
   const latestClosureLoad = useRef(0);
   const [invForm, setInvForm] = useState<any>({});
+  // invoice-chain (goal-00 9 Dec): the party list for the "Billed to" pick (Admin, Master Lists, Parties).
+  const [parties, setParties] = useState<any[]>([]);
+  useEffect(() => {
+    if (!canMoveInvoice) return;
+    api("/api/master-lists/parties").then((d: any) => setParties((d.items ?? []).filter((p: any) => p.active !== false))).catch(() => setParties([]));
+  }, [canMoveInvoice]);
   // QA-1831: the server-computed proposal. Null for anyone without finance.view - it is money.
   const [invProposal, setInvProposal] = useState<any>(null);
   const [legacy, setLegacy] = useState(true);
@@ -4058,7 +4073,8 @@ function ClosureTab({ batchId, batch, role, error, setError, onChanged }: any) {
         for (const key of closureFormDirtyKeys.current) next[key] = current?.[key];
         return next;
       });
-      setInvForm(d.invoice ?? {});
+      // invoice-chain: the read carries the party populated for display; the form holds its id.
+      setInvForm(d.invoice ? { ...d.invoice, party: d.invoice.party?._id ?? d.invoice.party ?? "" } : {});
       setLegacy(d.legacy !== false);
       setSummary(d.results_summary ?? null);
       // -157 (QA-462): -156 shipped this field and no component read it, so the gate it explains
@@ -4710,6 +4726,68 @@ function ClosureTab({ batchId, batch, role, error, setError, onChanged }: any) {
               <Field label="Receipt reference"><input disabled={closureBusy} className={inputCls} value={invForm.receipt_ref ?? ""} onChange={(e) => setInvForm({ ...invForm, receipt_ref: e.target.value })} /></Field>
             </div>
           )}
+          {/* invoice-chain (#1-#4, Shubhi + Manish call): who it is billed to, and NSDC's verdict once it is
+              raised - "Yes, No, Pending. Pending hai to reason kya hai ... approval date, payment
+              expected date". The verdict is not money, so a reader without the finance grant sees it too. */}
+          {invoice && canMoveInvoice && (
+            <Field label="Billed to (party)">
+              <select data-invoice-party disabled={closureBusy} className={inputCls} value={invForm.party ?? ""}
+                onChange={(e) => setInvForm({ ...invForm, party: e.target.value })}>
+                <option value="">Not set</option>
+                {parties.map((p: any) => <option key={p._id} value={p._id}>{p.name}{p.gstin ? ` (${p.gstin})` : ""}</option>)}
+              </select>
+              {parties.length === 0 && <span className="mt-1 block text-xs text-gray-500">No parties yet: an Admin adds them in Admin, Master Lists, Parties.</span>}
+            </Field>
+          )}
+          {invoice && !canMoveInvoice && invoice.party?.name && (
+            <p className="text-xs text-gray-600">Billed to <span className="font-semibold">{invoice.party.name}</span></p>
+          )}
+          {invoice && (invoice.status === "Raised" || invoice.status === "Paid") && (
+            <div className="rounded-lg border border-gray-200 p-3" data-nsdc-block>
+              <div className="mb-2 text-sm font-medium">
+                NSDC approval: <span data-nsdc-verdict className={invoice.nsdc_status === "Approved" ? "text-green-700" : invoice.nsdc_status === "Rejected" ? "text-red-700" : "text-amber-700"}>
+                  {invoice.nsdc_status === "Approved" ? "Yes" : invoice.nsdc_status === "Rejected" ? "No" : "Pending"}
+                </span>
+                {invoice.nsdc_reason && <span className="ml-2 text-xs font-normal text-gray-600">({invoice.nsdc_reason})</span>}
+              </div>
+              {canMoveInvoice && (
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="NSDC verdict">
+                    <select data-nsdc-status disabled={closureBusy} className={inputCls} value={invForm.nsdc_status ?? "Pending"}
+                      onChange={(e) => setInvForm({ ...invForm, nsdc_status: e.target.value })}>
+                      <option value="Pending">Pending</option>
+                      <option value="Approved">Yes (approved)</option>
+                      <option value="Rejected">No (rejected)</option>
+                    </select>
+                  </Field>
+                  <Field label={invForm.nsdc_status === "Rejected" ? "Reason (required)" : "Reason (why pending or rejected)"}>
+                    <input data-nsdc-reason disabled={closureBusy} className={inputCls} value={invForm.nsdc_reason ?? ""} onChange={(e) => setInvForm({ ...invForm, nsdc_reason: e.target.value })} />
+                  </Field>
+                  <Field label={invForm.nsdc_status === "Approved" ? "Approval date (required)" : "Approval date"}>
+                    <input data-nsdc-approved-on type="date" disabled={closureBusy} className={inputCls} value={toInputDate(invForm.nsdc_approved_on)} onChange={(e) => setInvForm({ ...invForm, nsdc_approved_on: e.target.value })} />
+                  </Field>
+                  <Field label="Payment expected on">
+                    <input data-payment-expected-on type="date" disabled={closureBusy} className={inputCls} value={toInputDate(invForm.payment_expected_on)} onChange={(e) => setInvForm({ ...invForm, payment_expected_on: e.target.value })} />
+                  </Field>
+                </div>
+              )}
+              {canMoveInvoice && (
+                <div className="mt-2">
+                  <Btn small kind="ghost" disabled={closureBusy}
+                    onClick={() => saveInvoice({ nsdc_status: invForm.nsdc_status ?? "Pending", nsdc_reason: invForm.nsdc_reason ?? "", nsdc_approved_on: invForm.nsdc_approved_on ?? "", payment_expected_on: invForm.payment_expected_on ?? "" })}>
+                    Save NSDC approval
+                  </Btn>
+                </div>
+              )}
+              {!canMoveInvoice && invoice.payment_expected_on && (
+                <p className="text-xs text-gray-600">Payment expected {fmtDate(invoice.payment_expected_on)}</p>
+              )}
+            </div>
+          )}
+          {invoice && canMoveInvoice && (
+            <Btn small kind="ghost" disabled={closureBusy || String(invForm.party ?? "") === String(invoice.party?._id ?? "")}
+              onClick={() => saveInvoice({ party: invForm.party ?? "" })}>Save party</Btn>
+          )}
           {invoice && canMoveInvoice && invForm.received_amount != null && invForm.amount != null && Number(invForm.received_amount) < Number(invForm.amount) && (
             <p className="text-xs text-amber-800">
               This records ₹{Number(Number(invForm.amount) - Number(invForm.received_amount)).toLocaleString("en-IN")} less than the invoice. That is allowed and it will show as short received on the P&amp;L — record a further receipt here when the rest arrives.
@@ -4717,10 +4795,10 @@ function ClosureTab({ batchId, batch, role, error, setError, onChanged }: any) {
           )}
           {invoice && canMoveInvoice && (
             <div className="flex gap-2">
-              <Btn small onClick={() => saveInvoice({ ...invForm, status: "Raised" })} disabled={closureBusy || invoice.status !== "Ready"}>Mark Raised</Btn>
-              <Btn small onClick={() => saveInvoice({ ...invForm, status: "Paid" })} disabled={closureBusy || invoice.status !== "Raised"}>Mark Paid</Btn>
+              <Btn small onClick={() => saveInvoice({ ...invoiceMoneyPatch(invForm), status: "Raised" })} disabled={closureBusy || invoice.status !== "Ready"}>Mark Raised</Btn>
+              <Btn small onClick={() => saveInvoice({ ...invoiceMoneyPatch(invForm), status: "Paid" })} disabled={closureBusy || invoice.status !== "Raised"}>Mark Paid</Btn>
               {invoice.status === "Paid" && (
-                <Btn small kind="ghost" disabled={closureBusy} onClick={() => saveInvoice({ ...invForm, status: "Paid" })}>Record a further receipt</Btn>
+                <Btn small kind="ghost" disabled={closureBusy} onClick={() => saveInvoice({ ...invoiceMoneyPatch(invForm), status: "Paid" })}>Record a further receipt</Btn>
               )}
             </div>
           )}

@@ -2161,6 +2161,8 @@ await req("PUT", `/api/batches/${batch._id}/closure`, { certification_status: "C
 await req("PUT", `/api/batches/${batch._id}/closure`, { ready_for_invoice: true }, 200);
 const inv1 = (await req("GET", `/api/batches/${batch._id}/closure`)).data.invoice;
 ok("Rule 35: invoice auto Not Ready→Ready", inv1?.status === "Ready", inv1?.status);
+// invoice-chain: NSDC judges an invoice we SENT; before it is raised there is nothing to judge.
+await req("PATCH", `/api/batches/${batch._id}/invoice`, { nsdc_status: "Approved", nsdc_approved_on: today }, 409);
 // Rule 36: Raised without invoice_no → 400
 await req("PATCH", `/api/batches/${batch._id}/invoice`, { status: "Raised" }, 400);
 await req("PATCH", `/api/batches/${batch._id}/invoice`, { status: "Raised", invoice_no: "INV-" + stamp, raised_on: today, amount: 100000 }, 200);
@@ -2177,6 +2179,52 @@ await req("PUT", `/api/batches/${batch._id}/closure`, { ready_for_invoice: false
 await req("PUT", `/api/batches/${batch._id}/closure`, { ready_for_invoice: true }, 200);
 const invAfterRetick = (await req("GET", `/api/batches/${batch._id}/closure`)).data.invoice;
 ok("sync S1-5: re-ticking ready does not reset a Raised invoice", invAfterRetick?.status === "Raised", invAfterRetick?.status);
+
+// ---- invoice-chain (#1-#4, Shubhi/Manish call; goal-00 9 Dec): the party billed, the NSDC verdict on a
+// raised invoice (Yes / No / Pending + reason), its approval date, when the money is expected, and the
+// four home counts that say where every invoice is stuck. ----
+{
+  const party = (await req("POST", "/api/master-lists/parties", { name: "NSDC E2E " + stamp, gstin: "09ABCDE1234F1Z5", address: "Okhla, New Delhi" }, 201)).data.item;
+  ok("invoice-chain: a party carries its GSTIN and address", party?.gstin === "09ABCDE1234F1Z5" && party?.address === "Okhla, New Delhi", JSON.stringify(party));
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { party: "not-an-id" }, 400);
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { party: party._id }, 200);
+  const chainOf = async () => (await req("GET", "/api/home")).data?.queues?.invoice_chain;
+  const before = await chainOf();
+  ok("invoice-chain: home carries the four counts", before && ["to_raise", "nsdc_pending", "nsdc_rejected", "payment_awaited"].every((k) => Number.isInteger(before[k])), JSON.stringify(before));
+  ok("invoice-chain: a raised invoice with no verdict counts as waiting on NSDC", (before?.nsdc_pending ?? 0) >= 1, JSON.stringify(before));
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { nsdc_status: "Maybe" }, 400);
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { nsdc_status: "Rejected" }, 400); // a No needs its reason
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { nsdc_status: "Rejected", nsdc_reason: "Name mismatch on 2 certificates" }, 200);
+  const rej = await chainOf();
+  ok("invoice-chain: a No moves the invoice from waiting to rejected", rej?.nsdc_rejected === before.nsdc_rejected + 1 && rej?.nsdc_pending === before.nsdc_pending - 1, JSON.stringify(rej));
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { nsdc_status: "Approved" }, 400); // a Yes needs its date
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { nsdc_status: "Approved", nsdc_approved_on: today, payment_expected_on: "2026-12-31" }, 200);
+  const appr = await chainOf();
+  ok("invoice-chain: a Yes moves it to payment awaited", appr?.payment_awaited === before.payment_awaited + 1 && appr?.nsdc_rejected === before.nsdc_rejected, JSON.stringify(appr));
+  const invNow = (await req("GET", `/api/batches/${batch._id}/closure`)).data.invoice;
+  ok("invoice-chain: the verdict, dates and party are stored on the invoice",
+    invNow?.nsdc_status === "Approved" && String(invNow?.payment_expected_on).startsWith("2026-12-31") && !!invNow?.nsdc_approved_on
+      && String(invNow?.party?._id ?? invNow?.party) === String(party._id),
+    JSON.stringify({ s: invNow?.nsdc_status, p: invNow?.payment_expected_on, a: invNow?.nsdc_approved_on, party: invNow?.party }));
+  ok("invoice-chain: the party's name is readable on the invoice", invNow?.party?.name === "NSDC E2E " + stamp, JSON.stringify(invNow?.party));
+  // review: a party made inactive later must not block a save that leaves the party as it is (the form
+  // echoes it on every press), and a parked approval carrying it must still apply.
+  await req("PATCH", `/api/master-lists/parties/${party._id}`, { active: false }, 200);
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { party: party._id, payment_expected_on: "2027-01-15" }, 200);
+  await req("PATCH", `/api/master-lists/parties/${party._id}`, { active: true }, 200);
+  // a blank clears; junk shapes are refused rather than stored or silently cleared
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { payment_expected_on: "" }, 200);
+  ok("invoice-chain: a blank clears the expected payment date", !(await req("GET", `/api/batches/${batch._id}/closure`)).data.invoice?.payment_expected_on);
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { party: {} }, 400);
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { nsdc_reason: { x: 1 } }, 400);
+  await req("PATCH", `/api/batches/${batch._id}/invoice`, { nsdc_approved_on: 5 }, 400);
+  // the party list is Admin-only to write
+  {
+    const savedCk = cookie; cookie = await loginAs("ops@vidysea.com", "CiOnly@123");
+    await req("POST", "/api/master-lists/parties", { name: "Ops party " + stamp }, 403);
+    cookie = savedCk;
+  }
+}
 // complete batch
 await req("POST", `/api/batches/${batch._id}/transition`, { target: "Completed" }, 200);
 const c0b = (await req("GET", `/api/candidates/${cands[0]._id}`)).data.item;

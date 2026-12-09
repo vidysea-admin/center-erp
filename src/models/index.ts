@@ -85,6 +85,9 @@ export const MEMBER_SOURCE = ["Manual", "Automation"] as const;
 export const GOVT_SOURCE = ["Manual", "Portal Sync"] as const;
 export const PENDING_DONE = ["Pending", "Completed"] as const;
 export const INVOICE_STATUS = ["Not Ready", "Ready", "Raised", "Paid"] as const;
+// invoice-chain: NSDC's verdict on an invoice we raised - Shubhi's "Yes, No, Pending". Stored as words
+// that read on their own in an export; a missing value on an older invoice reads as Pending.
+export const NSDC_VERDICT = ["Pending", "Approved", "Rejected"] as const;
 export const SYNC_FREQUENCY = ["Daily", "Manual only"] as const;
 export const SYNC_STATUS = ["OK", "Failed", "Partial"] as const;
 export const SHEET_CHANGE_STATUS = ["Open", "Actioned", "Ignored"] as const;
@@ -1268,6 +1271,14 @@ const InvoiceSchema = new Schema({
   // model that forces them equal cannot represent the very gap this field exists to surface.
   received_amount: Number,
   receipt_ref: String,
+  // invoice-chain (#1-#4, Shubhi: "NSDC se approval mila nahi mila ... Yes, No, Pending. Pending hai to
+  // reason kya hai? ... approval date, payment expected date"). Only meaningful once the invoice is
+  // Raised; updateInvoiceChecked refuses them before that. A No needs its reason, a Yes its date.
+  party: { type: Schema.Types.ObjectId, ref: "Party" },
+  nsdc_status: { type: String, enum: NSDC_VERDICT },
+  nsdc_reason: String,
+  nsdc_approved_on: Date,
+  payment_expected_on: Date,
   // There is deliberately NO `received_on`. `paid_on` already carries the date the money came
   // and Rule 36 already requires it before an invoice may read Paid; a second date field would be
   // the same fact stored twice, which is the ARCHITECTURE section-3 fault this repo keeps paying
@@ -2130,6 +2141,16 @@ const MobiliserSchema = new Schema({
   active: { type: Boolean, default: true },
 }, { timestamps: true });
 export const Mobiliser = models.Mobiliser || model("Mobiliser", MobiliserSchema);
+// invoice-chain (Shubhi + Manish call, goal-00 9 Dec): who an invoice is raised TO. Admin keeps the list
+// (Admin, Master Lists); an invoice points at one row. [ASSUMPTION] name + GSTIN + address is enough to
+// identify a billed party until Shubhi says otherwise.
+const PartySchema = new Schema({
+  name: { type: String, required: true, unique: true },
+  gstin: String,
+  address: String,
+  active: { type: Boolean, default: true },
+}, { timestamps: true });
+export const Party = models.Party || model("Party", PartySchema);
 export const JobRole = models.JobRole || model("JobRole", JobRoleSchema);
 export const CandidateDocument = models.CandidateDocument || model("CandidateDocument", CandidateDocumentSchema);
 export const BatchDocument = models.BatchDocument || model("BatchDocument", BatchDocumentSchema);

@@ -5,7 +5,7 @@ import crypto from "crypto";
 import { Types } from "mongoose";
 import {
   ApprovalRequest, AuditLog, Batch, BatchDocument, BATCH_DOC_TYPE, BatchMember, Candidate, CandidateResult, Closure, CostCategory, CostEntry, DailyLog, GovtAttendanceImport, GovtAttendanceRow, Invoice, Location,
-  LocationTarget, MeetingNote, Mobiliser, Notification, Program, PublicToken, Room, Scheme, SheetChange, SLOT_OCCUPANT_FIELDS, SyncSource, TRAINER_PIPELINE, TRAINER_UNAVAILABLE_REASON, Trainer, TrainerDocument, TrainerRequest, User, WeeklyTarget,
+  LocationTarget, MeetingNote, Mobiliser, NSDC_VERDICT, Notification, Party, Program, PublicToken, Room, Scheme, SheetChange, SLOT_OCCUPANT_FIELDS, SyncSource, TRAINER_PIPELINE, TRAINER_UNAVAILABLE_REASON, Trainer, TrainerDocument, TrainerRequest, User, WeeklyTarget,
   COST_PAYMENT_MODE, StoredFile,
 } from "@/models";
 import { isBareOtherHeadName, OTHER_HEAD_NEEDS_NAME, COST_BILL_MAX, COST_BILL_REQUIRED, COST_SPENT_BY_REQUIRED, COST_SPENT_BY_NAME_MAX, COST_SPENT_BY_NONE } from "@/lib/validate";
@@ -3122,9 +3122,70 @@ export async function updateInvoiceChecked(batchId: string, patch: Record<string
       throw new HttpError(409, `Rule 36: ${blocked.join(", ")} cannot be changed once the invoice is ${inv.status}.`);
     }
   }
+  assertInvoiceChainPatch(inv, patch, target);
+  // Only a CHANGE of party is checked against the active list: a party deactivated later must not block a
+  // save (or a parked approval) that leaves the invoice's party as it was.
+  if (patch.party !== undefined && patch.party !== null && patch.party !== "" && String(patch.party) !== String(inv.party ?? "")) {
+    const party = await Party.findById(patch.party).select("active").lean<any>();
+    if (!party || party.active === false) throw new HttpError(400, "That party is not on the active party list (Admin, Master Lists, Parties).");
+  }
   Object.assign(inv, patch);
   await inv.save();
   return inv;
+}
+
+// invoice-chain (#1-#4, Shubhi + Manish call; goal-00 9 Dec). NSDC judges an invoice we have SENT, so its
+// verdict, approval date and the expected payment date are refused until the invoice is Raised. Shubhi's
+// words set the two requirements: "Pending hai to reason kya hai" - a No (and a Pending, optionally) carries
+// a reason; "approval date" - a Yes carries the date it came. [ASSUMPTION] Paid is NOT gated on a Yes:
+// money that arrived is recorded whatever the verdict screen says, and the home counts show the mismatch.
+// Blank strings clear a field. Mutates `patch` only to normalise blanks to null.
+export function assertInvoiceChainPatch(inv: any, patch: Record<string, unknown>, target?: string) {
+  if (patch.party !== undefined && patch.party !== null && patch.party !== "" && (typeof patch.party !== "string" || !Types.ObjectId.isValid(patch.party))) {
+    throw new HttpError(400, "That party id is not valid.");
+  }
+  if (patch.party === "") patch.party = null;
+  const NSDC_FIELDS = ["nsdc_status", "nsdc_reason", "nsdc_approved_on", "payment_expected_on"] as const;
+  const sent = NSDC_FIELDS.filter((f) => patch[f] !== undefined);
+  if (!sent.length) return;
+  const willBe = (target ?? inv.status) as string;
+  if (INVOICE_ORDER.indexOf(willBe) < INVOICE_ORDER.indexOf("Raised")) {
+    throw new HttpError(409, `NSDC's verdict is recorded on an invoice that has been raised; this one is ${inv.status}.`);
+  }
+  for (const f of NSDC_FIELDS) {
+    if (patch[f] === "") patch[f] = null;
+    else if (patch[f] != null && typeof patch[f] !== "string") throw new HttpError(400, `${f} must be text.`);
+  }
+  if (patch.nsdc_status != null && !(NSDC_VERDICT as readonly string[]).includes(String(patch.nsdc_status))) {
+    throw new HttpError(400, `NSDC verdict must be one of ${NSDC_VERDICT.join(", ")}.`);
+  }
+  for (const f of ["nsdc_approved_on", "payment_expected_on"] as const) {
+    if (patch[f] != null && Number.isNaN(new Date(String(patch[f])).getTime())) throw new HttpError(400, `${f === "nsdc_approved_on" ? "NSDC approval date" : "Payment expected date"} is not a date.`);
+  }
+  if (patch.nsdc_reason != null) patch.nsdc_reason = String(patch.nsdc_reason).trim() || null;
+  const pick = (f: string) => (patch[f] !== undefined ? patch[f] : inv[f]);
+  const verdict = (pick("nsdc_status") as string | null) ?? "Pending";
+  if (verdict === "Rejected" && !pick("nsdc_reason")) {
+    throw new HttpError(400, "NSDC said No: write the reason, so whoever corrects and resends it knows what to fix.");
+  }
+  if (verdict === "Approved" && !pick("nsdc_approved_on")) {
+    throw new HttpError(400, "NSDC said Yes: enter the date the approval came.");
+  }
+}
+
+// invoice-chain: where every open invoice is stuck - the four home counts. One query, one definition;
+// a raised invoice with no verdict yet (every invoice from before this field) reads as waiting on NSDC.
+// [ASSUMPTION] Shubhi's "4 counts" are these four until she defines them.
+export async function invoiceChainCounts(batchFilter?: Record<string, unknown>) {
+  const rows = await Invoice.find({ status: { $in: ["Ready", "Raised"] }, ...(batchFilter ?? {}) }).select("status nsdc_status").lean<any[]>();
+  const counts = { to_raise: 0, nsdc_pending: 0, nsdc_rejected: 0, payment_awaited: 0 };
+  for (const r of rows) {
+    if (r.status === "Ready") counts.to_raise++;
+    else if (r.nsdc_status === "Approved") counts.payment_awaited++;
+    else if (r.nsdc_status === "Rejected") counts.nsdc_rejected++;
+    else counts.nsdc_pending++;
+  }
+  return counts;
 }
 
 // ============ QA-1828b: is this cost PRE-APPROVED, and can a machine tell? ============

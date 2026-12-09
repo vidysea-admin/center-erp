@@ -25,9 +25,14 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
   // QA-1831: received_amount / receipt_ref answer "how much actually came, against what
   // reference" - the question a status of Paid cannot answer, and the one the CEO named the
   // trace gap over. They are frozen and gated by the same Rule 36 machinery as the rest.
-  for (const f of ["amount", "status", "invoice_no", "raised_on", "paid_on", "file", "received_amount", "receipt_ref"]) {
+  // invoice-chain (goal-00 9 Dec): the party billed and NSDC's verdict ride the same door and the same audit
+  // row. None of them is money, so they are not in INVOICE_MONEY_FIELDS and are not masked.
+  for (const f of ["amount", "status", "invoice_no", "raised_on", "paid_on", "file", "received_amount", "receipt_ref",
+    "party", "nsdc_status", "nsdc_reason", "nsdc_approved_on", "payment_expected_on"]) {
     if (body[f] !== undefined) patch[f] = body[f];
   }
+  // A form that echoes back the populated read sends the party as an object; keep its id.
+  if (patch.party && typeof patch.party === "object" && (patch.party as any)._id) patch.party = String((patch.party as any)._id);
   // RPL M24 — financial actions are the first ones an Admin would gate.
   if (patch.status === "Raised" || patch.status === "Paid") {
     const b = await Batch.findById(id).select("code location").lean<any>();

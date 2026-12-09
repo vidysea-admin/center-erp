@@ -13,7 +13,7 @@ export const GET = apiHandler(async (_req: NextRequest, ctx: { params: Promise<{
   await assertBatchInScope(user, id); // Rule 38
   const [closure, invoice, rows] = await Promise.all([
     Closure.findOne({ batch: id }).lean(),
-    Invoice.findOne({ batch: id }).lean(),
+    Invoice.findOne({ batch: id }).populate("party", "name gstin address").lean(), // invoice-chain: the billed party, readable
     CandidateResult.find({ batch: id }).lean<any[]>(),
   ]);
   // QA-1834 (checker cycle 1, confirmed with live data): this returned the whole Invoice document —

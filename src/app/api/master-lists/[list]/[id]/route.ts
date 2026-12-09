@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, requireRole, HttpError, readJson } from "@/lib/authz";
-import { CostCategory, DropReason, FailureReason, JobRole, Mobiliser, Scheme } from "@/models";
+import { CostCategory, DropReason, FailureReason, JobRole, Mobiliser, Party, Scheme } from "@/models";
 import { audit } from "@/lib/audit";
 import { coerceExtras, assertMayWriteCategoryMoney, maskMobiliserRate } from "../route";
 import { hasPermission, FINANCE_VIEW, maskCostCategoryMoney } from "@/lib/permissions";
@@ -15,7 +15,7 @@ import { Types } from "mongoose";
 // creation. No DELETE: a master row someone once used is history — deactivate it instead.
 const LISTS: Record<string, any> = {
   "cost-categories": CostCategory, "drop-reasons": DropReason, "failure-reasons": FailureReason,
-  "job-roles": JobRole, "schemes": Scheme, "mobilisers": Mobiliser,
+  "job-roles": JobRole, "schemes": Scheme, "mobilisers": Mobiliser, "parties": Party,
 };
 const FIELDS: Record<string, string[]> = {
   "cost-categories": ["name", "active"], "drop-reasons": ["name", "active"], "failure-reasons": ["name", "active"],
@@ -23,6 +23,8 @@ const FIELDS: Record<string, string[]> = {
   "schemes": ["name", "code", "total_hours", "min_required_hours", "amount_received", "active"],
   // #7/#8/#9: phone, rate and centres go through the create door's coercion below, not a second copy.
   "mobilisers": ["name", "active"],
+  // invoice-chain: gstin and address go through coerceExtras like the mobiliser extras.
+  "parties": ["name", "active"],
 };
 const NUMERIC = new Set(["total_hours", "min_required_hours", "amount_received"]);
 
@@ -143,6 +145,7 @@ export const PATCH = apiHandler(async (req: NextRequest, ctx: { params: Promise<
     await assertMayWriteCategoryMoney(user, list, body, true);
     Object.assign(doc, await coerceExtras(list, body));
   }
+  if (list === "parties") Object.assign(doc, await coerceExtras(list, body));
   if (list !== "cost-categories") await doc.save();
   await audit({ entity: "MasterList", entityId: doc._id, field: list, newValue: `updated ${doc.name}`, actor: user.id });
   // The response is the row that was just written, so it carries the money the request may have
