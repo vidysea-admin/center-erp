@@ -733,12 +733,15 @@ re-checking duplicates against the trainer re-read at write time, `source:"impor
 Totals come from `trainerPaymentTotals` (a payment filed under a since-renamed type keeps its own row, so the rows
 always add up). All of it needs `trainers.manage` plus the trainer in scope (a Center Manager holds it by default and so sees pay -
 confirmed by Umesh, relayed by goal-00, 9 Dec); every pay field is in the list route's
-`SENSITIVE_FIELDS` and the detail route only adds totals for a holder. THE MASK HAS FOUR DOORS, ONE LIST (-368): the
+`SENSITIVE_FIELDS` and the detail route only adds totals for a holder. THE MASK COVERS FOUR DOORS WITH ONE LIST (-368): the
 trainer list and item routes, `GET /api/batches/[id]` (`batchReadiness` populates the whole trainer, so the route runs
 `maskTrainerSecrets` on `readiness.batch.trainer` - `item` is the same object), and `GET /api/audit/Trainer/[id]`
-(`hideTrainerSecretAuditRows`, beside the list in `api/trainers/route.ts`: drops rows whose field is in
-`SENSITIVE_FIELDS` or is one of the four audit-only pay fields). A new place that returns a trainer document or its
-trail must go through one of those two helpers; a new pay field goes in the list, a new pay audit field in
+(`trainerSecretAuditFields`, beside the list in `api/trainers/route.ts`, applied in the query as `field: { $nin }`:
+drops rows whose field is in `SENSITIVE_FIELDS` or is one of the four audit-only pay fields). `audit/by-user` needs no
+filter: it is Admin-only and `trainers.manage` has the Admin bypass. KNOWN, NOT MASKED (open decision, Umesh):
+`planTrackerRows` puts `nsdc_remarks` (in the list) on the plan tracker and its export for any signed-in user, by
+design since 4578eea; and the TOT cost entry's note carries the payment reference behind `finance.view`. A new place
+that returns a trainer document or its trail must go through one of those two helpers; a new pay field goes in the list, a new pay audit field in
 `TRAINER_PAY_AUDIT_FIELDS`. The import reads its file with `readUploadedWorkbook` (`lib/workbook.ts`, QA-1023), never
 `XLSX.read` directly - a CSV date read without `raw` swaps day and month - and the preview shows each row's `paid_on`
 as it will be stored. Screens: Payments section on the trainer page,

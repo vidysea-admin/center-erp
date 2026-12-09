@@ -35,11 +35,12 @@ export function maskTrainerSecrets(items: any[], canManage: boolean) {
 // write rows that carry the whole payment (amount, reference, payer). A reader without
 // trainers.manage got all of it through GET /api/audit/Trainer/:id. These four are the audit-only
 // field names; a field that is masked on the record is dropped from the trail by the same list.
+// The audit route applies it IN THE QUERY (`field: { $nin }`), not after `.limit(200)`, so hidden
+// rows do not eat the cap and shorten a reader's history (review of the fix). `$nin` still matches
+// rows with no field (created, deleted).
 const TRAINER_PAY_AUDIT_FIELDS = ["payment_added", "payment_removed", "payments_imported", "tot_payment"];
-export function hideTrainerSecretAuditRows(rows: any[], canManage: boolean) {
-  if (canManage) return rows;
-  const hidden = new Set([...SENSITIVE_FIELDS, ...TRAINER_PAY_AUDIT_FIELDS]);
-  return rows.filter((r) => !hidden.has(String(r?.field ?? "")));
+export function trainerSecretAuditFields(): string[] {
+  return [...SENSITIVE_FIELDS, ...TRAINER_PAY_AUDIT_FIELDS];
 }
 
 export const { GET, POST } = collectionRoutes({

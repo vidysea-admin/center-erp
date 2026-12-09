@@ -257,7 +257,8 @@ const RELEASE_NOTE_ARCHIVE_283 =
 // -365 note: Reports gains Target vs actual certified per running centre at Admin-set checkpoint dates (erp06, Manish 8 Dec plan), and Admin Defaults gains Follow-up alerts, switched off (Umesh, 9 Dec). No number is quoted.
 // -366 note: Trainers gains an optional Awaiting TOT stage between NSDC Approved and TOT Payment Done (Manish 8 Dec trainer sheet; Umesh, 9 Dec). No number is quoted.
 // -367 note: a fortnight digest, the daily digest's mail over the fortnight, behind its own Admin switch, OFF (Umesh, 9 Dec). No number is quoted.
-export const RELEASE = "2026.08.14-367";
+// -368 note: an invoice records the party billed and NSDC's answer, with four home counts; a trainer gets a Payments record with an import; Admin can stop cost forms adding a new head, left ON (Shubhi + Manish call, 9 Dec; Umesh, 9 Dec). No number is quoted.
+export const RELEASE = "2026.08.14-368";
 const RELEASE_NOTE_ARCHIVE_318 =
   "-318 changes what you can see about someone who was dropped from a batch, and what the screen "  +
   "says when several things are done at once and some of them fail. "  +
@@ -329,6 +330,12 @@ const RELEASE_NOTE_ARCHIVE_321 =
 // planning tracker keeps batches waiting for results). Each was shown by the unit's own checks; the pass was recorded by the
 // checker. No number is quoted.
 export const RELEASE_NOTE_CURRENT =
+  "-368: An invoice now records who was billed and what NSDC said. On a batch's invoice you can pick the party billed, and once the invoice is raised you can record NSDC's answer as Yes, No or Pending, with the date payment is expected. A No needs a reason and a Yes needs the approval date. Invoices raised earlier show as Pending. The parties are kept in Admin, Master Lists; that list starts empty and an Admin adds to it. The home screen shows four invoice counts: to raise, waiting for NSDC, NSDC said No, and approved with payment awaited. " +
+  "A trainer's page has a new Payments section. The move to TOT Payment Done now asks for the amount paid, who paid it and how. Other payments to a trainer are added one at a time under one of three payment types, or uploaded together with Import past payments on the Trainers list, which shows each row with its date before anything is saved. These payments are a record on the trainer; they are not added to batch costs and need no approval. Only people who can manage trainers see them. The three type names are set in Admin, Defaults, and are placeholders until the final names are given. " +
+  "Admin, Defaults has a new switch that decides whether a cost form may add a new cost head. It is switched on, so cost forms work as before. When an Admin turns it off, a cost can only be filed under the heads listed in Admin, Master Lists, Cost Categories.";
+
+// -368: the -367 note moved here unchanged when -368 became current.
+const RELEASE_NOTE_ARCHIVE_367 =
   "-367: There is now a fortnight digest. It is the daily digest mail, with the same tables and the same recipients, but covering a fortnight instead of a day: on the 15th it covers the 1st to the 15th, and on the last day of the month it covers the 16th to that day. It goes at 22:00 IST, Sundays included. " +
   "It has its own switch in Admin, Defaults, below the daily digest switch, and it is switched off. Turning it on does not change the daily digest, and the daily digest switch does not affect it.";
 
@@ -2518,6 +2525,8 @@ const RELEASE_NOTE_ARCHIVE =
   // -364: ARCHIVE_363 wired in here in the SAME bump that declared it, same discipline.
   // -365: ARCHIVE_364 wired in here in the SAME bump that declared it, same discipline.
   // -366: ARCHIVE_365 wired in here in the SAME bump that declared it, same discipline.
+  // -368: ARCHIVE_367 wired in here in the SAME bump that declared it, same discipline.
+  RELEASE_NOTE_ARCHIVE_367 + " " +
   // -367: ARCHIVE_366 wired in here in the SAME bump that declared it, same discipline.
   RELEASE_NOTE_ARCHIVE_366 + " " +
   RELEASE_NOTE_ARCHIVE_365 + " " +
