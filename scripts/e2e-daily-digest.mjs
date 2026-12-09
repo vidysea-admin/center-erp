@@ -2121,12 +2121,16 @@ await arm("F1 fortnight digest", async () => {
     const fbox = page.getByTestId("fortnight-digest-toggle");
     await fbox.waitFor({ timeout: 20000 });
     ok("F1/S: Admin, Defaults shows the fortnight switch, OFF, with its label", (await fbox.getAttribute("role")) === "switch" && (await fbox.getAttribute("aria-checked")) === "false" && /fortnight digest/i.test(await page.locator("body").innerText()), "");
+    // The screen turns the switch only when the save's answer comes back, a moment AFTER the row is in the database,
+    // so the switch is waited for (a full wall on 9 Dec read it in that gap and failed with the product right).
+    const shownAs = async (want) => { for (let i = 0; i < 40; i++) { if ((await fbox.getAttribute("aria-checked")) === want) return true; await sleep(250); } return false; };
     await fbox.click();
     let saved = false;
     for (let i = 0; i < 40 && !saved; i++) { saved = (await dbDef())?.fortnight_digest_enabled === true; if (!saved) await sleep(250); }
     ok("F1/S: one click saves it ON (no Save button), the switch shows ON, and the daily switch is untouched",
-      saved && (await fbox.getAttribute("aria-checked")) === "true" && (await dbDef())?.digest_enabled !== false, `saved ${saved}`);
+      saved && (await shownAs("true")) && (await dbDef())?.digest_enabled !== false, `saved ${saved} shown ${await fbox.getAttribute("aria-checked")}`);
     // the section Save never carries this switch: a form holding OFF cannot undo another admin's ON
+    await shownAs("true"); // the second click must land only after the switch shows the first save
     await fbox.click();
     let offSaved = false;
     for (let i = 0; i < 40 && !offSaved; i++) { offSaved = (await dbDef())?.fortnight_digest_enabled === false; if (!offSaved) await sleep(250); }

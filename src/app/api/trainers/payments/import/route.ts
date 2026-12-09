@@ -8,6 +8,7 @@ import { assertTrainerInScope, trainerPaymentKey, validateTrainerPayment, type C
 import { getDefaults, parsePayTypes } from "@/lib/defaults";
 import { canonicalPhone } from "@/lib/validate";
 import { audit } from "@/lib/audit";
+import { readUploadedWorkbook } from "@/lib/workbook";
 
 // trainer-pay #6 (goal-00, 2026-12-09): load PAST trainer payments from a sheet. Two steps, like the other importers:
 // POST without confirm = a row-by-row check that writes nothing; POST with confirm=1 writes only the ready rows.
@@ -34,7 +35,8 @@ export const GET = apiHandler(async () => {
   });
 });
 
-type RowOut = { row: number; status: "ready" | "error" | "duplicate" | "written"; reason?: string; trainer?: string; type?: string; amount?: number };
+// paid_on is the day this row WILL be stored under (YYYY-MM-DD), so a misread date is seen in the preview, not after.
+type RowOut = { row: number; status: "ready" | "error" | "duplicate" | "written"; reason?: string; trainer?: string; type?: string; amount?: number; paid_on?: string };
 
 export const POST = apiHandler(async (req: NextRequest) => {
   await dbConnect();
@@ -47,7 +49,8 @@ export const POST = apiHandler(async (req: NextRequest) => {
   const confirm = form.get("confirm") === "1";
   let rows: Record<string, unknown>[];
   try {
-    const wb = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: "buffer" });
+    // QA-1023: a .csv date cell is read US-style (05-06-2026 -> 6 May) unless the workbook is opened this way.
+    const wb = readUploadedWorkbook(Buffer.from(await file.arrayBuffer()), file.name);
     rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
   } catch { throw new HttpError(400, "That file could not be read as a sheet. Use .xlsx or .csv (download the sample)."); }
   if (!rows.length) throw new HttpError(400, "The sheet is empty.");
@@ -79,14 +82,14 @@ export const POST = apiHandler(async (req: NextRequest) => {
       const key = String(t._id) + "|" + trainerPaymentKey(clean);
       const already = ((t as any).payments ?? []).some((p: any) => trainerPaymentKey(p) === trainerPaymentKey(clean));
       if (already || seenInFile.has(key)) {
-        out.push({ row: rowNo, status: "duplicate", reason: already ? `${t.name} already has this payment recorded.` : "The same payment appears earlier in this sheet.", trainer: t.name, type: clean.type, amount: clean.amount });
+        out.push({ row: rowNo, status: "duplicate", reason: already ? `${t.name} already has this payment recorded.` : "The same payment appears earlier in this sheet.", trainer: t.name, type: clean.type, amount: clean.amount, paid_on: clean.paid_on.toISOString().slice(0, 10) });
         continue;
       }
       seenInFile.add(key);
       const slot = plan.get(String(t._id)) ?? { trainer: t, adds: [], rowIdx: [] };
       slot.adds.push(clean); slot.rowIdx.push(out.length);
       plan.set(String(t._id), slot);
-      out.push({ row: rowNo, status: "ready", trainer: t.name, type: clean.type, amount: clean.amount });
+      out.push({ row: rowNo, status: "ready", trainer: t.name, type: clean.type, amount: clean.amount, paid_on: clean.paid_on.toISOString().slice(0, 10) });
     } catch (e: any) {
       out.push({ row: rowNo, status: "error", reason: e instanceof HttpError ? e.message : "This row could not be read." });
     }

@@ -328,6 +328,9 @@ ok("[avg] nomination can be cleared again (wrong pick is reversible)", nomCleare
         const after = (await req(admin, "GET", `/api/trainers/${tp._id}`)).data?.item ?? {};
         ok("TPU4 preview of a fake sheet: 1 ready, 1 error, and nothing written yet",
           /Ready: 1\b/.test(txt) && /Errors: 1\b/.test(txt) && /Nothing has been written/.test(txt) && (after.payments ?? []).length === 2, JSON.stringify({ txt, n: (after.payments ?? []).length }));
+        // review (9 Dec): the preview names the day each ready row will be stored under - 01/11/2026 in a .csv is 1 November
+        const days = await page.getByTestId("pay-import-paid-on").allInnerTexts().catch(() => []);
+        ok("TPU4b the preview shows the day the ready row will be stored under (01/11/2026 in the .csv reads 01 Nov 2026)", days.some((d) => /^0?1 Nov 2026$/.test(d.trim())), JSON.stringify(days));
         const conf = page.getByRole("button", { name: /^Confirm: write 1 payment$/ });
         if (await conf.count()) {
           await conf.click();

@@ -3,6 +3,7 @@ import { dbConnect } from "@/lib/db";
 import { apiHandler, requireUser, isScoped, assertLocationInScope, HttpError } from "@/lib/authz";
 import { AuditLog, ApprovalRequest, Batch, BatchMember, Candidate, CandidateResult, DailyLog, Location, Closure, Invoice, Room, Trainer, TrainerRequest } from "@/models";
 import { hasPermission, maskMoneyInAuditRow, FINANCE_VIEW } from "@/lib/permissions";
+import { hideTrainerSecretAuditRows } from "@/app/api/trainers/route";
 
 // Which field on each entity carries the location it belongs to. An entity that is not
 // location-bound (Program, User, Defaults…) is deliberately absent and fails closed for
@@ -84,5 +85,11 @@ export const GET = apiHandler(async (_req: NextRequest, ctx: { params: Promise<{
   // forgotten the amount cannot answer "kaunsa admin, kya kiya" — which is the whole purpose of the
   // named-approver history (QA-1827). The row stays whole on disk; who reads it decides what they see.
   const canSeeMoney = await hasPermission(user, FINANCE_VIEW);
-  return NextResponse.json({ items: items.map((r: any) => maskMoneyInAuditRow(r, canSeeMoney)) });
+  // -368: a trainer's pay, rate and payment rows are personnel data behind trainers.manage on the
+  // record itself; the trail must not hand them to a reader the record hides them from. The rows
+  // are dropped, not blanked: an empty "day_rate changed" row would still say a rate was set.
+  const shown = entity === "Trainer"
+    ? hideTrainerSecretAuditRows(items, await hasPermission(user, "trainers.manage"))
+    : items;
+  return NextResponse.json({ items: shown.map((r: any) => maskMoneyInAuditRow(r, canSeeMoney)) });
 });

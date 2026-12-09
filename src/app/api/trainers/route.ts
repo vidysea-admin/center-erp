@@ -30,6 +30,18 @@ export function maskTrainerSecrets(items: any[], canManage: boolean) {
   });
 }
 
+// -368 (review of trainer-pay): the activity trail was a second door onto the same data. Every
+// PATCH writes one audit row per changed field with the old and new value, and the payment routes
+// write rows that carry the whole payment (amount, reference, payer). A reader without
+// trainers.manage got all of it through GET /api/audit/Trainer/:id. These four are the audit-only
+// field names; a field that is masked on the record is dropped from the trail by the same list.
+const TRAINER_PAY_AUDIT_FIELDS = ["payment_added", "payment_removed", "payments_imported", "tot_payment"];
+export function hideTrainerSecretAuditRows(rows: any[], canManage: boolean) {
+  if (canManage) return rows;
+  const hidden = new Set([...SENSITIVE_FIELDS, ...TRAINER_PAY_AUDIT_FIELDS]);
+  return rows.filter((r) => !hidden.has(String(r?.field ?? "")));
+}
+
 export const { GET, POST } = collectionRoutes({
   model: Trainer, entity: "Trainer", scopeField: null,
   // 2026-08-13 (Umesh, testing the view-only principal): masking pay was not enough — a

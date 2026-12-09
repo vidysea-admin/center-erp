@@ -185,8 +185,8 @@ ok("approval clears the old rejection remarks", !appr.data.item.nsdc_remarks, ap
 // trainer-pay #5 (goal-00, 2026-12-09): marking the TOT payment done records what was paid, who paid it and how.
 // Junk is refused BEFORE the stage moves; the amount actually paid is what the cost ledger books.
 {
-  // The stage BEFORE the junk, read here rather than named: since -366 the block above leaves this trainer at Awaiting
-  // TOT, not NSDC Approved, and either is a stage the payment may be marked from.
+  // The stage BEFORE the junk is read, and must be Awaiting TOT: since -366 the block above leaves this trainer there,
+  // and a trainer found anywhere else means that block stopped moving it (review, 9 Dec).
   const stageBefore = (await req("GET", `/api/trainers/${tr._id}`)).data.item?.pipeline_status;
   const bads = {
     amount: await req("POST", T, { target: "TOT Payment Done", payload: { tot_paid_amount: -5 } }),
@@ -196,7 +196,7 @@ ok("approval clears the old rejection remarks", !appr.data.item.nsdc_remarks, ap
   };
   const still = (await req("GET", `/api/trainers/${tr._id}`)).data.item;
   ok("TP1 trainer-pay: a negative / non-number amount, an unknown mode or a non-text payer is refused (400) and the stage does not move",
-    Object.values(bads).every((r) => r.status === 400) && ["NSDC Approved", "Awaiting TOT"].includes(stageBefore) && still.pipeline_status === stageBefore,
+    Object.values(bads).every((r) => r.status === 400) && stageBefore === "Awaiting TOT" && still.pipeline_status === stageBefore,
     JSON.stringify({ ...Object.fromEntries(Object.entries(bads).map(([k, r]) => [k, r.status])), before: stageBefore, stage: still.pipeline_status }));
 }
 const paid = await req("POST", T, { target: "TOT Payment Done", payload: { payment_reference: "NEFT-" + stamp, tot_paid_amount: 3000, tot_paid_by: "Vidysea office (fake)", tot_paid_mode: "UPI" } }, 200);
@@ -718,6 +718,82 @@ ok("a dropped trainer can be re-opened if they come back", reopened.data.item.pi
   ok("PY13 bypass: junk TOT payment is a 400 with the stage unmoved; good values are stored on the bypass path too",
     junk.status === 400 && btAfter.pipeline_status === "Fresh Lead" && okBy.status === 200 && okBy.data?.item?.tot_paid_amount === 2900 && okBy.data?.item?.tot_paid_mode === "Cash",
     JSON.stringify({ junk: junk.status, st: btAfter.pipeline_status, ok: okBy.status, amt: okBy.data?.item?.tot_paid_amount }));
+
+  // ---- review before release (9 Dec): three doors the first build left open ----
+  // (1) a .csv date. The sample says DD-MM-YYYY; a plain sheet read turns 05-06-2026 into 6 May before our code sees
+  // it (QA-1023, already fixed in the batch and candidate importers). The preview must show the day it will store.
+  const csvRef = "FAKE-" + stamp + "-csv";
+  const csv = ["phone,type,amount,paid_on,paid_by,mode,reference", `${tr.phone},"${types[1]}",410,05-06-2026,"Csv (fake)",Cash,${csvRef}`].join("\r\n") + "\r\n";
+  const sendCsv = async (confirm) => {
+    const fd = new FormData();
+    fd.append("file", new Blob([csv], { type: "text/csv" }), "fake-3.csv");
+    if (confirm) fd.append("confirm", "1");
+    const r = await fetch(BASE + "/api/trainers/payments/import", { method: "POST", headers: { cookie }, body: fd });
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  };
+  const csvPrev = await sendCsv(false);
+  const csvDone = await sendCsv(true);
+  const csvRow = ((await req("GET", `/api/trainers/${tr._id}`)).data.item?.payments ?? []).find((x) => x.reference === csvRef);
+  ok("PY14 csv: 05-06-2026 in a .csv is 5 June 2026 - the preview says so before anything is written, and that day is stored",
+    csvPrev.status === 200 && csvPrev.data?.rows?.[0]?.status === "ready" && csvPrev.data?.rows?.[0]?.paid_on === "2026-06-05"
+      && csvDone.data?.summary?.written === 1 && String(csvRow?.paid_on ?? "").slice(0, 10) === "2026-06-05",
+    JSON.stringify({ prev: csvPrev.data?.rows?.[0], done: csvDone.data?.summary, stored: csvRow?.paid_on }).slice(0, 300));
+
+  // (2) + (3) a reader WITHOUT trainers.manage. An Operations user (unscoped, so every batch and every trail is in
+  // reach) with that one right revoked: the trainer page already hides pay from them; the batch detail and the
+  // trainer's activity trail must hide it too. The password is made here and never printed.
+  const lowPw = "T" + (await import("node:crypto")).randomBytes(9).toString("hex") + "!a1";
+  const lowMail = `tp.reader.${stamp.toLowerCase()}@t.local`;
+  const lowUser = await req("POST", "/api/users", { name: "TEST TP reader " + stamp, email: lowMail, password: lowPw, role: "Operations", can_edit: true, revoked_permissions: ["trainers.manage"] });
+  const lCsrfRes = await fetch(BASE + "/api/auth/csrf"); const { csrfToken: lTok } = await lCsrfRes.json(); const lCsrf = lCsrfRes.headers.get("set-cookie").split(";")[0];
+  const lLogin = await fetch(BASE + "/api/auth/callback/credentials", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", cookie: lCsrf },
+    body: new URLSearchParams({ csrfToken: lTok, email: lowMail, password: lowPw }), redirect: "manual" });
+  const lSession = (lLogin.headers.getSetCookie?.() ?? [lLogin.headers.get("set-cookie")]).flat().filter(Boolean).map((c) => c.split(";")[0]).find((c) => c.includes("session-token"));
+  const lowCookie = [lCsrf, lSession].join("; ");
+  const read = async (path, c) => { const r = await fetch(BASE + path, { headers: { cookie: c } }); const text = await r.text(); let data = {}; try { data = JSON.parse(text); } catch {} return { status: r.status, text, data }; };
+  const lowTrainer = await read(`/api/trainers/${tr._id}`, lowCookie);
+  ok("PY15 reader: an Operations user with trainers.manage revoked opens the trainer and is shown no payment (the reader for the two checks below)",
+    lowUser.status === 201 && !!lSession && lowTrainer.status === 200 && lowTrainer.data?.item?.name === tr.name && lowTrainer.data?.item?.payments === undefined && !lowTrainer.text.includes("FAKE-" + stamp),
+    JSON.stringify({ mk: lowUser.status, session: !!lSession, st: lowTrainer.status, pays: lowTrainer.data?.item?.payments?.length }));
+
+  // (2) the batch detail carries its trainer; it must be the masked one for this reader
+  // a batch whose trainer already carries a day rate (the seed's do), so nothing on the seed is rewritten to prove it
+  let withTr = null, bTrainer = "", bRate;
+  for (const b of ((await req("GET", "/api/batches?limit=200")).data.items ?? []).filter((x) => x.trainer).slice(0, 40)) {
+    const id = String(b.trainer._id ?? b.trainer);
+    const rate = (await req("GET", `/api/trainers/${id}`)).data.item?.day_rate;
+    if (typeof rate === "number" && rate > 0) { withTr = b; bTrainer = id; bRate = rate; break; }
+  }
+  const bdRef = "FAKE-" + stamp + "-bd";
+  const bdPay = withTr ? await req("POST", `/api/trainers/${bTrainer}/payments`, { type: types[0], amount: 77, paid_on: "2026-11-03", paid_by: "Batch door (fake)", mode: "Cash", reference: bdRef }) : { status: 0 };
+  const lowBatch = withTr ? await read(`/api/batches/${withTr._id}`, lowCookie) : { status: 0, text: "", data: {} };
+  const admBatch = withTr ? await read(`/api/batches/${withTr._id}`, cookie) : { status: 0, text: "", data: {} };
+  const lt = lowBatch.data?.item?.trainer ?? {}, lrt = lowBatch.data?.readiness?.batch?.trainer ?? {};
+  ok("PY16 batch detail: the reader still gets the trainer's name, but no payments, TOT paid fields or day rate - in either copy of the batch",
+    !!withTr && bdPay.status === 201 && lowBatch.status === 200 && typeof lt.name === "string" && lt.name.length > 0
+      && [lt, lrt].every((t) => t.payments === undefined && t.day_rate === undefined && t.tot_paid_amount === undefined && t.compensation_fixed === undefined)
+      && !lowBatch.text.includes(bdRef) && !lowBatch.text.includes("Batch door (fake)"),
+    JSON.stringify({ batch: !!withTr, pay: bdPay.status, st: lowBatch.status, name: lt.name, pays: lt.payments?.length, rate: lt.day_rate, ref: lowBatch.text.includes(bdRef) }));
+  ok("PY16b batch detail: a holder of trainers.manage (the Admin) still gets the payment there", admBatch.status === 200 && admBatch.text.includes(bdRef) && admBatch.data?.item?.trainer?.day_rate === bRate,
+    JSON.stringify({ st: admBatch.status, ref: admBatch.text.includes(bdRef), rate: admBatch.data?.item?.trainer?.day_rate }));
+
+  // (3) the activity trail: the pay rows (added, removed, imported, TOT payment) and a change to a hidden pay field
+  await req("PATCH", `/api/trainers/${tr._id}`, { day_rate: 1717 });
+  const lowAudit = await read(`/api/audit/Trainer/${tr._id}`, lowCookie);
+  const admAudit = await read(`/api/audit/Trainer/${tr._id}`, cookie);
+  const fieldsOf = (r) => (r.data?.items ?? []).map((x) => x.field);
+  const PAY_ROWS = ["payment_added", "payment_removed", "payments_imported", "tot_payment", "day_rate"];
+  ok("PY17 activity: the reader's trail has rows, but none of the pay rows, and no payment reference or payer anywhere in it",
+    lowAudit.status === 200 && fieldsOf(lowAudit).length > 0 && !fieldsOf(lowAudit).some((f) => PAY_ROWS.includes(f))
+      && !lowAudit.text.includes("FAKE-" + stamp) && !lowAudit.text.includes("(fake)"),
+    JSON.stringify({ st: lowAudit.status, n: fieldsOf(lowAudit).length, pay: fieldsOf(lowAudit).filter((f) => PAY_ROWS.includes(f)), ref: lowAudit.text.includes("FAKE-" + stamp) }));
+  ok("PY17b activity: a holder of trainers.manage (the Admin) still reads every one of those rows", admAudit.status === 200 && PAY_ROWS.every((f) => fieldsOf(admAudit).includes(f)) && admAudit.text.includes("FAKE-" + stamp + "-1"),
+    JSON.stringify({ st: admAudit.status, have: PAY_ROWS.filter((f) => fieldsOf(admAudit).includes(f)) }));
+
+  // leave the seed as it was found: the probe payment off the seed trainer, the reader signed out for good
+  const bdPid = ((bdPay.data?.item?.payments ?? []).find((x) => x.reference === bdRef) ?? {})._id;
+  if (bdPid) await req("DELETE", `/api/trainers/${bTrainer}/payments/${bdPid}`);
+  if (lowUser.data?.item?._id) await req("PATCH", `/api/users/${lowUser.data.item._id}`, { active: false });
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

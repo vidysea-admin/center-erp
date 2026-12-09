@@ -733,11 +733,19 @@ re-checking duplicates against the trainer re-read at write time, `source:"impor
 Totals come from `trainerPaymentTotals` (a payment filed under a since-renamed type keeps its own row, so the rows
 always add up). All of it needs `trainers.manage` plus the trainer in scope (a Center Manager holds it by default and so sees pay -
 confirmed by Umesh, relayed by goal-00, 9 Dec); every pay field is in the list route's
-`SENSITIVE_FIELDS` and the detail route only adds totals for a holder. Screens: Payments section on the trainer page,
+`SENSITIVE_FIELDS` and the detail route only adds totals for a holder. THE MASK HAS FOUR DOORS, ONE LIST (-368): the
+trainer list and item routes, `GET /api/batches/[id]` (`batchReadiness` populates the whole trainer, so the route runs
+`maskTrainerSecrets` on `readiness.batch.trainer` - `item` is the same object), and `GET /api/audit/Trainer/[id]`
+(`hideTrainerSecretAuditRows`, beside the list in `api/trainers/route.ts`: drops rows whose field is in
+`SENSITIVE_FIELDS` or is one of the four audit-only pay fields). A new place that returns a trainer document or its
+trail must go through one of those two helpers; a new pay field goes in the list, a new pay audit field in
+`TRAINER_PAY_AUDIT_FIELDS`. The import reads its file with `readUploadedWorkbook` (`lib/workbook.ts`, QA-1023), never
+`XLSX.read` directly - a CSV date read without `raw` swaps day and month - and the preview shows each row's `paid_on`
+as it will be stored. Screens: Payments section on the trainer page,
 "Import past payments" on the trainers list, the three names in Admin > Defaults (own Save button, stripped from the
 section Saves). Not built: correcting a wrong `tot_paid_*` after the move (not in the PATCH whitelist). Real trainers
-(Manish's 63-row sheet) are imported later, not by this change. Suites: `e2e-trainer-pipeline.mjs` TP1-TP3, PY0-PY10;
-`e2e-eval-trainers-ui.mjs` TPU0-TPU6.
+(Manish's 63-row sheet) are imported later, not by this change. Suites: `e2e-trainer-pipeline.mjs` TP1-TP3, PY0-PY17b
+(PY14 the CSV day, PY15-PY17b the mask doors, each with an Admin control); `e2e-eval-trainers-ui.mjs` TPU0-TPU6 (TPU4b the preview day).
 
 ### 3.0i "Is this a valid new cost entry?" — one check, two doors (-352, Umesh 12 Nov: Edit beside Withdraw)
 

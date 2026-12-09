@@ -894,12 +894,14 @@ function TrainersInner() {
             )}
             {payImp.res?.rows?.length > 0 && (
               <table className="w-full text-left text-xs">
-                <thead><tr className="text-gray-500"><th className="font-normal">Row</th><th className="font-normal">Trainer</th><th className="font-normal">Type</th><th className="text-right font-normal">Amount</th><th className="font-normal">Status</th><th className="font-normal">Why</th></tr></thead>
+                <thead><tr className="text-gray-500"><th className="font-normal">Row</th><th className="font-normal">Trainer</th><th className="font-normal">Type</th><th className="text-right font-normal">Amount</th><th className="font-normal">Paid on</th><th className="font-normal">Status</th><th className="font-normal">Why</th></tr></thead>
                 <tbody>
                   {payImp.res.rows.map((r: any) => (
                     <tr key={r.row} className="border-t">
                       <td className="py-1">{r.row}</td><td>{r.trainer ?? "—"}</td><td>{r.type ?? "—"}</td>
                       <td className="text-right">{r.amount != null ? `₹${Number(r.amount).toLocaleString("en-IN")}` : "—"}</td>
+                      {/* the day this row will be stored under, so a date the sheet wrote another way is caught before Confirm */}
+                      <td data-testid="pay-import-paid-on">{r.paid_on ? fmtDate(r.paid_on) : "—"}</td>
                       <td>{r.status}</td><td>{r.reason ?? ""}</td>
                     </tr>
                   ))}

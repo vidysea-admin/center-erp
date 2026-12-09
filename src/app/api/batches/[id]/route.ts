@@ -8,6 +8,7 @@ import { canonicalGovtBatchId } from "@/lib/validate";
 import { batchStatusLabel } from "@/lib/candidate-journey";
 import { getDefaults } from "@/lib/defaults";
 import { audit, auditDiff } from "@/lib/audit";
+import { maskTrainerSecrets } from "@/app/api/trainers/route";
 import { createHash } from "crypto";
 import { Types } from "mongoose";
 
@@ -23,6 +24,13 @@ export const GET = apiHandler(async (_req: NextRequest, ctx: { params: Promise<{
   const { id } = await ctx.params;
   await assertBatchInScope(user, id); // Rule 38
   const readiness = await batchReadiness(id); // includes populated batch
+  // -368 (review of trainer-pay): batchReadiness populates the WHOLE trainer, so this payload
+  // carried the day rate and the payment list to anyone who may open a batch. Same mask and same
+  // right as the trainer routes; the screen only reads the trainer's name and id. `item` below is
+  // this same object, so one assignment covers both copies in the response.
+  if (readiness.batch.trainer && typeof readiness.batch.trainer === "object" && !(await hasPermission(user, "trainers.manage"))) {
+    readiness.batch.trainer = maskTrainerSecrets([readiness.batch.trainer], false)[0];
+  }
   const health = await batchHealth(id);
   // QA-048: the post-Completed money stage rides the detail payload too.
   const st = ["Completed", "Closed"].includes(readiness.batch.status)
