@@ -23,6 +23,8 @@ export const POST = apiHandler(async (req: NextRequest) => {
   // mail and a genuine sent/failed cannot happen there. Both exist only behind the two gates above.
   const simulate = Array.isArray(body?.simulate) ? body.simulate.map(String) as Array<"sent" | "failed" | "skipped"> : undefined;
   if (simulate?.some((x: string) => !["sent", "failed", "skipped"].includes(x))) throw new HttpError(400, "simulate must be a list of sent | failed | skipped");
-  const r = await digestTick({ now, instance: String(body?.instance || "test-door"), includeText: true, skipLock: body?.skip_lock === true, simulate });
+  // `kind: "fortnight"` drives the fortnight digest's tick (its own switch, claims and lock); absent or "daily" is the daily one; anything else is refused.
+  if (body?.kind !== undefined && body.kind !== "daily" && body.kind !== "fortnight") throw new HttpError(400, "kind must be daily | fortnight");
+  const r = await digestTick({ now, instance: String(body?.instance || "test-door"), includeText: true, skipLock: body?.skip_lock === true, simulate, kind: body?.kind === "fortnight" ? "fortnight" : "daily" });
   return NextResponse.json({ ...r, today_ist: istDayOf(now) });
 });

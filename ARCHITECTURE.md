@@ -233,6 +233,9 @@ BULK      POST /api/candidates/import — upload → map → preview → confirm
 ONLY via `POST /api/trainers/[id]/transition` → `transitionTrainer` → `TRAINER_FLOW` edge check →
 per-target gate (T2 docs, T3 nomination, T4 remarks, T5 TR ID, T6 reason, T7 no live batch), or the
 T8 bypass branch. `GET /api/trainers/[id]` returns `allowed_next` so the UI offers only legal moves.
+-366: **Awaiting TOT** is an optional stage between NSDC Approved and TOT Payment Done (Manish's 8 Dec sheet, "Awaiting
+for ToT"). It books no fee and stamps no date; it sits in the `approved` bucket, so the digest lists it as its own
+"of which at stage" row. Import and the seed script read "awaiting for tot" / "awaiting tot". Existing rows are not moved.
 
 **(c) Batch lifecycle** — `Planning →Ready` (Rule 16 readiness) `→Active` (Rule 17, or
 `activateFromEvidence` from a portal row / daily log) `→Closing` (assessment Completed) `→Completed`
@@ -418,6 +421,16 @@ not with the section Save; a refusal leaves it where it was and shows the reason
 would reach nobody; `digest_enabled` is part of the same compare-and-set as the other two digest fields. Should the
 DB still hold both (a restore, a script), `perEventSuppress` in `mailer.ts` does not fold the approval mails: they go
 out on their own.
+
+**Fortnight digest (-367, Umesh 9 Dec; built before Karunn's approval, so it ships OFF).** `digestTick({kind:"fortnight"})`
+is a second call in the same `instrumentation.ts` interval. It is the daily digest unchanged (same `dailyDigest`, same
+recipients, same Admin grouping, same tables and mail), with `from` = the fortnight's first day: on the 15th it covers
+the 1st to the 15th, on the month's last day the 16th to that day (`fortnightOf`; any other day returns "not a
+fortnight end"). Same 22:00 IST hour, no Sunday rule. Its own switch `Defaults.fortnight_digest_enabled` (default false;
+missing = OFF; independent of `digest_enabled` and of "Digest only"), its own lock `fortnight-digest`, its own claims
+`fortnight-sent:<day>:<email>`, and its own mail-log entity `FortnightDigest`, so it never shares exactly-once state with
+the daily one. Subject "Fortnight digest <from> to <day>". Admin, Defaults has the switch below the daily one; it saves
+on click like that one. If Karunn wants a different layout later, it changes here; the numbers are the daily digest's.
 
 **Admins share one mail (-354, Umesh 2026-11-13).** After each copy is rendered for its own viewer, `groupAdmins`
 (`lib/daily-digest.ts`) puts the deliverable ACCOUNT recipients with role Admin whose html+text are byte-identical into
@@ -1232,10 +1245,10 @@ so one auto-import stored an unvalidated fragment as a phone of record. Now pinn
 `check-user-copy.mjs`: exactly ONE `canonicalPhone` declaration in `src/`, at `lib/validate.ts`,
 declaration-matched (the identifier appears in ~8 comments and a release-note string).
 
-### 3.6 `TRAINER_PIPELINE` — 8 copies of one 11-value list
+### 3.6 `TRAINER_PIPELINE` — 8 copies of one 12-value list (-366 added Awaiting TOT)
 `models/index.ts:26` (**SoT**) · `rules.ts:1792` `TRAINER_FLOW` (edges — keys must match) ·
-`rules.ts:2137` `NOMINATED_STATES` · `trainers/[id]/page.tsx:19` `JOURNEY` (9) ·
-`trainers/page.tsx:121` `STAGES` (10) · `ui.tsx:74` `CHIP_COLORS` (a missing key silently greys) ·
+`rules.ts:2137` `NOMINATED_STATES` · `trainers/[id]/page.tsx:19` `JOURNEY` (10) ·
+`trainers/page.tsx:121` `STAGES` (11) · `ui.tsx:74` `CHIP_COLORS` (a missing key silently greys) ·
 `open-positions/route.ts:23` `STAGE_BUCKETS` · `trainers/import/route.ts:19` `STAGE_ALIASES` ·
 `trainers/page.tsx:278` `FULL`. **Adding a stage today needs eight coordinated edits.**
 

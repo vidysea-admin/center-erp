@@ -119,6 +119,16 @@ export async function register() {
     } catch (e) {
       console.error("[daily-digest] tick failed:", e);
     }
+    // The fortnight digest (Umesh 2026-12-09) rides the same minute: it returns at once unless it is 22:00 IST or later
+    // on the 15th or the month's last day AND its own switch (default OFF) is on. Its own try, so neither tick's
+    // failure can stop the other.
+    try {
+      const { digestTick } = await import("@/lib/daily-digest");
+      const f = await digestTick({ instance: INSTANCE, kind: "fortnight" });
+      if (f.fired) console.log(`[fortnight-digest] ${f.day}: ${f.results.length} recipient(s) processed`);
+    } catch (e) {
+      console.error("[fortnight-digest] tick failed:", e);
+    }
   };
 
   setInterval(syncTick, 60_000);

@@ -36,6 +36,8 @@ const STATUS_ALIASES = {
   "nominated to nsdc": "Sent to NSDC",
   "approved": "NSDC Approved",
   "accepted": "NSDC Approved",
+  "awaiting for tot": "Awaiting TOT",
+  "awaiting tot": "Awaiting TOT",
   "rejected": "NSDC Rejected",
   "payment done": "TOT Payment Done",
   "tot scheduled": "TOT Scheduled",

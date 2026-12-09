@@ -84,7 +84,7 @@ const CHIP_COLORS: Record<string, string> = {
   "Fresh Lead": "bg-amber-100 text-amber-700", "Shortlisted": "bg-amber-100 text-amber-700",
   "Documents Completed": "bg-amber-100 text-amber-700",
   "Sent to NSDC": "bg-amber-100 text-amber-700",
-  "NSDC Approved": "bg-blue-100 text-blue-700", "TOT Payment Done": "bg-blue-100 text-blue-700",
+  "NSDC Approved": "bg-blue-100 text-blue-700", "Awaiting TOT": "bg-blue-100 text-blue-700", "TOT Payment Done": "bg-blue-100 text-blue-700",
   "TOT Scheduled": "bg-blue-100 text-blue-700", "TOT In Progress": "bg-blue-100 text-blue-700",
   "Certified": "bg-green-100 text-green-700",
   "NSDC Rejected": "bg-red-100 text-red-700",

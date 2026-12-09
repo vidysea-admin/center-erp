@@ -254,7 +254,10 @@ const RELEASE_NOTE_ARCHIVE_283 =
 // -361 note: cost columns "Source / Entered by" / "Entered by" become "Requested by" before the approval, and "Requested" becomes "Requested amount" (Umesh, 7 Dec). No number is quoted.
 // -362 note: a bill (photo or PDF) is now required on every new cost entry, for every role, up to 3; the batch trainer-fee suggestion fills the form instead of adding the cost (Shubhi ma'am, 7 Dec; Umesh, 8 Dec). No number is quoted.
 // -363 note: a cost now records who SPENT the money apart from who entered it (#10), and Reports gains an Expenses section, head-wise and batch-wise, for Finance readers (#12) (7 Dec meeting; Umesh, 8 Dec). No number is quoted.
-export const RELEASE = "2026.08.14-364";
+// -365 note: Reports gains Target vs actual certified per running centre at Admin-set checkpoint dates (erp06, Manish 8 Dec plan), and Admin Defaults gains Follow-up alerts, switched off (Umesh, 9 Dec). No number is quoted.
+// -366 note: Trainers gains an optional Awaiting TOT stage between NSDC Approved and TOT Payment Done (Manish 8 Dec trainer sheet; Umesh, 9 Dec). No number is quoted.
+// -367 note: a fortnight digest, the daily digest's mail over the fortnight, behind its own Admin switch, OFF (Umesh, 9 Dec). No number is quoted.
+export const RELEASE = "2026.08.14-367";
 const RELEASE_NOTE_ARCHIVE_318 =
   "-318 changes what you can see about someone who was dropped from a batch, and what the screen "  +
   "says when several things are done at once and some of them fail. "  +
@@ -326,6 +329,22 @@ const RELEASE_NOTE_ARCHIVE_321 =
 // planning tracker keeps batches waiting for results). Each was shown by the unit's own checks; the pass was recorded by the
 // checker. No number is quoted.
 export const RELEASE_NOTE_CURRENT =
+  "-367: There is now a fortnight digest. It is the daily digest mail, with the same tables and the same recipients, but covering a fortnight instead of a day: on the 15th it covers the 1st to the 15th, and on the last day of the month it covers the 16th to that day. It goes at 22:00 IST, Sundays included. " +
+  "It has its own switch in Admin, Defaults, below the daily digest switch, and it is switched off. Turning it on does not change the daily digest, and the daily digest switch does not affect it.";
+
+// -367: the -366 note moved here unchanged when -367 became current.
+const RELEASE_NOTE_ARCHIVE_366 =
+  "-366: Trainers has a new stage, Awaiting TOT, for a trainer whom NSDC has approved but who is still waiting for a TOT slot. From NSDC Approved a trainer can be moved to Awaiting TOT, or straight to TOT Payment Done as before; from Awaiting TOT the next step is TOT Payment Done, or Dropped. Moving a trainer to Awaiting TOT records no payment. " +
+  "The daily report lists Awaiting TOT as its own line under NSDC approved, TOT not yet complete. The trainer upload reads Awaiting for ToT and Awaiting TOT in the stage column as this stage. Trainers already in the ERP stay at their current stage; nobody is moved automatically.";
+
+// -366: the -365 note moved here unchanged when -366 became current.
+const RELEASE_NOTE_ARCHIVE_365 =
+  "-365: Reports has a new section, Target vs actual certified. For each centre that has batch targets, and for each checkpoint date, it shows how many candidates were planned to be certified by then and how many actually passed. A batch counts toward a date once its end date plus the days to assessment has passed (6 days unless changed). Passes in batches with no target are shown on their own, in the Pass, no target column. " +
+  "The checkpoint dates and the days from batch end to assessment are set in Admin, Defaults, Report checkpoints. A batch's planned certified count is the Target certified field on the batch page, and it can still be set after the batch has closed. " +
+  "Admin, Defaults also has a new Follow-up alerts section: an alert when certificates are still pending some days after the candidates passed, and when an invoice raised some days ago is still not paid, with a mail to the addresses listed there. It is switched off. The day counts and the addresses will be filled in before it is turned on.";
+
+// -365: the -364 note moved here unchanged when -365 became current.
+const RELEASE_NOTE_ARCHIVE_364 =
   "-364: the ERP now records which mobiliser brought each candidate into a batch. Admin, Master Lists has a new Mobilisers list: name, phone, the centres they work for, and a rate per candidate. A mobiliser saved without a rate gets a placeholder of Rs 100, shown as not confirmed, until the real rate is typed in. Only people who can see Finance can set or change a rate. " +
   "Every staff way of putting candidates into a batch (Add from pool on the batch, Assign to a batch on the Candidates page, and the bulk upload into a batch) has an optional Mobiliser dropdown with that centre's mobilisers, plus No mobiliser for walk-ins. Left empty, the candidate shows Not set and can be fixed later. " +
   "A batch's Candidates tab shows a Mobiliser column; the Enrollment tab can change one candidate's mobiliser, or tick several and use Set mobiliser. A candidate who has left the batch cannot be changed. " +
@@ -2497,6 +2516,12 @@ const RELEASE_NOTE_ARCHIVE =
   // -361: ARCHIVE_360 wired in here in the SAME bump that declared it, same discipline.
   // -363: ARCHIVE_362 wired in here in the SAME bump that declared it, same discipline.
   // -364: ARCHIVE_363 wired in here in the SAME bump that declared it, same discipline.
+  // -365: ARCHIVE_364 wired in here in the SAME bump that declared it, same discipline.
+  // -366: ARCHIVE_365 wired in here in the SAME bump that declared it, same discipline.
+  // -367: ARCHIVE_366 wired in here in the SAME bump that declared it, same discipline.
+  RELEASE_NOTE_ARCHIVE_366 + " " +
+  RELEASE_NOTE_ARCHIVE_365 + " " +
+  RELEASE_NOTE_ARCHIVE_364 + " " +
   RELEASE_NOTE_ARCHIVE_363 + " " +
   RELEASE_NOTE_ARCHIVE_362 + " " +
   RELEASE_NOTE_ARCHIVE_361 + " " +

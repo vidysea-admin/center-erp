@@ -131,8 +131,8 @@ const mailRow = (text, label) => {
 const jobLocks = db.collection("job_locks");
 const mailLogs = db.collection("maillogs");
 const wipeLocks = async () => {
-  await jobLocks.deleteMany({ _id: { $in: ["daily-digest", "daily-digest-manual"] } });
-  await jobLocks.deleteMany({ _id: { $regex: /^digest-sent:/ } });
+  await jobLocks.deleteMany({ _id: { $in: ["daily-digest", "daily-digest-manual", "fortnight-digest"] } });
+  await jobLocks.deleteMany({ _id: { $regex: /^(digest|fortnight)-sent:/ } });
 };
 await wipeLocks();
 // a previous aborted run must not leave a recipient list or the toggle behind
@@ -569,9 +569,9 @@ const UNDER_PREP = "Under preparation (not yet Certified, not rejected or droppe
 // Round 2: the row is bold and sits under Total trainers, so its name says its trainers are already counted (not "above": the
 // screen can be sorted).
 const NOT_AVAIL = "Trained, not available (already counted in Certified or Rejected / dropped)";
-const STAGE_ROWS = ["NSDC Approved", "TOT Payment Done", "TOT Scheduled", "TOT In Progress"].map((st) => `of which at stage ${st}`);
+const STAGE_ROWS = ["NSDC Approved", "Awaiting TOT", "TOT Payment Done", "TOT Scheduled", "TOT In Progress"].map((st) => `of which at stage ${st}`);
 const apprSubs = subsAfter(dA, "trainers", APPROVED_ROW);
-ok("K1: the Trainers row for NSDC approved + TOT says what it holds and lists its four stages by the Trainers tab's stage names, adding up to it (centre A: TOT Scheduled 1)",
+ok("K1: the Trainers row for NSDC approved + TOT says what it holds and lists its five stages (-366 adds Awaiting TOT) by the Trainers tab's stage names, adding up to it (centre A: TOT Scheduled 1)",
   bucketLabel("approved") === APPROVED_ROW
   && eq(apprSubs.map((r) => [r.label, ...r.cells]), STAGE_ROWS.map((l) => [l, /TOT Scheduled$/.test(l) ? "1" : "0", ...dash3]))
   && apprSubs.reduce((n, r) => n + Number(r.cells[0]), 0) === Number(cellsAt(dA, "trainers", APPROVED_ROW)?.[0]),
@@ -589,12 +589,12 @@ const nomS = { nominated_for_location: oid(locS._id) };
 await db.collection("trainers").insertMany([
   TR("s1 nsdc approved", { ...nomS, pipeline_status: "NSDC Approved" }),
   TR("s2 tot paid", { ...nomS, pipeline_status: "TOT Payment Done" }), TR("s3 tot paid", { ...nomS, pipeline_status: "TOT Payment Done" }),
-  TR("s4 tot running", { ...nomS, pipeline_status: "TOT In Progress" }), TR("s5 tot running", { ...nomS, pipeline_status: "TOT In Progress" }), TR("s6 tot running", { ...nomS, pipeline_status: "TOT In Progress" }),
+  TR("s4 tot running", { ...nomS, pipeline_status: "TOT In Progress" }), TR("s5 tot running", { ...nomS, pipeline_status: "TOT In Progress" }), TR("s6 awaiting tot", { ...nomS, pipeline_status: "Awaiting TOT" }),
   TR("s7 rejected", { ...nomS, pipeline_status: "NSDC Rejected" }), TR("s8 dropped", { ...nomS, pipeline_status: "Dropped" }),
 ]);
 const dS = (await digest(uS.cookie, D)).data;
-ok("K1: each of the four stages is counted under its own name (centre S: NSDC Approved 1, TOT Payment Done 2, TOT Scheduled 0, TOT In Progress 3); the row is their sum 6 and so is Under preparation; the rejected and the dropped trainer are in neither",
-  eq(subsAfter(dS, "trainers", APPROVED_ROW).map((r) => [r.label, r.cells[0]]), STAGE_ROWS.map((l, i) => [l, ["1", "2", "0", "3"][i]]))
+ok("K1: each of the five stages is counted under its own name (centre S: NSDC Approved 1, Awaiting TOT 1, TOT Payment Done 2, TOT Scheduled 0, TOT In Progress 2); the row is their sum 6 and so is Under preparation; the rejected and the dropped trainer are in neither",
+  eq(subsAfter(dS, "trainers", APPROVED_ROW).map((r) => [r.label, r.cells[0]]), STAGE_ROWS.map((l, i) => [l, ["1", "1", "2", "0", "2"][i]]))
   && cellsAt(dS, "trainers", APPROVED_ROW)?.[0] === "6" && eq(cellsAt(dS, "trainers", UNDER_PREP), ["6", ...dash3])
   && cellsAt(dS, "trainers", "Rejected / dropped")?.[0] === "2" && eq(cellsAt(dS, "trainers", "Total trainers"), ["8", ...dash3]),
   JSON.stringify((tblOf(dS, "trainers")?.rows ?? []).map((r) => [r.label, r.cells[0]])));
@@ -1449,7 +1449,7 @@ await setDefaults({ digest_recipients: listAll });
 // ---- U12 fullView is reachable ONLY from lib/daily-digest.ts, and only for a typed address that matches no account
 ok("U12: `fullView` appears only in lib/rules.ts (the option) and lib/daily-digest.ts (its one caller)", eq(fullViewUsers, ["lib/daily-digest.ts", "lib/rules.ts"]), fullViewUsers.join(","));
 ok("U10b: a claim is settled only by its CURRENT holder: the settle write is conditional on {instance, attempt, status sending}, so a slow first sender whose claim was re-taken cannot overwrite the re-taker (source shape; the race itself is not drivable through the door)",
-  /async function settleClaim\([^)]*instance: string/.test(ddSrc) && /\{ _id: `digest-sent:\$\{day\}:\$\{to\}` as any, instance, attempts: attempt, status: "sending" \}/.test(ddSrc), "");
+  /async function settleClaim\([^)]*instance: string/.test(ddSrc) && /\{ _id: `\$\{claimPrefix\(kind\)\}:\$\{day\}:\$\{to\}` as any, instance, attempts: attempt, status: "sending" \}/.test(ddSrc) && /const claimPrefix = \(kind: DigestKind\) => \(kind === "fortnight" \? "fortnight-sent" : "digest-sent"\)/.test(ddSrc), "");
 ok("U12: ...and daily-digest.ts passes it on exactly one code line, only when the recipient is a typed address with no account (r.full)", ddCode.length === 1 && /r\.full \? \{ fullView: true \} : (undefined|\{\})/.test(ddCode[0]), JSON.stringify(ddCode));
 
 // =================================================================================================
@@ -1559,8 +1559,12 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const instr = readFileSync(path.join(root, "src", "instrumentation.ts"), "utf8");
 const lib = readFileSync(path.join(root, "src", "lib", "daily-digest.ts"), "utf8");
 ok("W: instrumentation registers a 4th interval that calls digestTick", /setInterval\(\s*digestJob|setInterval\([^)]*digestTick/.test(instr) && /digestTick\(/.test(instr), "");
-ok("W: the tick takes the daily-digest lock through the shared takeJobLock", /takeJobLock\(\s*"daily-digest"/.test(lib), "");
+// code lines only: a comment naming the lock must not satisfy these
+const libCode = lib.split("\n").filter((l) => !/^\s*(\/\/|\*)/.test(l)).join("\n");
+ok("W: the tick takes the daily-digest lock through the shared takeJobLock", /const lockName = kind === "fortnight" \? "fortnight-digest" : "daily-digest";/.test(libCode) && /takeJobLock\(lockName,/.test(libCode), "");
 ok("W: the existing ticks' lock now delegates to the same shared takeJobLock (one implementation, not two)", /takeJobLock\(job, ttlMs, INSTANCE\)/.test(instr), "");
+ok("F1/W: the scheduler also runs the fortnight tick (digestTick with kind \"fortnight\")", /digestTick\(\{[^}]*kind:\s*"fortnight"/.test(instr), "");
+ok("F1/W: the fortnight tick takes its own lock, so it never waits on or blocks the daily one", /const lockName = kind === "fortnight" \? "fortnight-digest" : "daily-digest";/.test(libCode) && /deleteOne\(\{ _id: lockName as any, holder: instance \}\)/.test(libCode), "");
 
 // ---- cleanup of shared documents ------------------------------------------------------------------------
 await setDefaults({ digest_recipients: "", digest_only_approval_mails: false });
@@ -2037,6 +2041,114 @@ await arm("W1 daily digest on/off switch", async () => {
   await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $set: { digest_enabled: true, digest_only_approval_mails: false } });
   await setListDirect("");
   await wipeLocks();
+});
+
+// ---- F1 (Umesh 2026-12-09): the FORTNIGHT digest. The daily digest's own mail and tables, with the range column set
+// to the fortnight: 1st..15th (sent on the 15th) and 16th..last day (sent on the month's last day), 22:00 IST, any
+// weekday, Sunday included. Same recipient list. Its OWN switch, OFF by default (Karunn sir has not approved it yet),
+// independent of the daily switch either way. Once per fortnight per recipient: its own claims and its own lock.
+await arm("F1 fortnight digest", async () => {
+  const fSubj = (from, day) => `Fortnight digest ${from} to ${day}`;
+  const fRows = (from, day) => mailLogs.countDocuments({ entity: "FortnightDigest", subject: fSubj(from, day) });
+  const fClaims = (day) => jobLocks.countDocuments({ _id: { $regex: `^fortnight-sent:${day}:` } });
+  const ftick = (now, inst) => tick(now, inst, admin, { kind: "fortnight" });
+  const textOf = (r) => String(r.data?.results?.[0]?.text ?? "");
+  await wipeLocks();
+  await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $unset: { fortnight_digest_enabled: "" }, $set: { digest_enabled: true, digest_only_approval_mails: false } });
+  await setListDirect(`u:${uAdm.id}`);
+  try {
+    ok("F1: a Defaults document without the field reads as OFF (fortnight_digest_enabled false)", (await getDef())?.fortnight_digest_enabled === false, JSON.stringify((await getDef())?.fortnight_digest_enabled));
+    const offT = await ftick(istAt("2032-03-15", 22, 0), "f1off-" + s);
+    ok("F1: OFF (default): the 15th at 22:00 IST sends nothing and says the fortnight digest is switched off; no claim, no mail row",
+      offT.status === 200 && offT.data?.fired === false && /fortnight digest is switched off/i.test(String(offT.data?.reason)) && (await fClaims("2032-03-15")) === 0 && (await fRows("2032-03-01", "2032-03-15")) === 0,
+      JSON.stringify(offT.data).slice(0, 200));
+    const bad = await setDefaults({ fortnight_digest_enabled: "true" });
+    ok("F1: fortnight_digest_enabled as a string is refused (400) and stays OFF", bad.status === 400 && (await getDef())?.fortnight_digest_enabled === false, `${bad.status}`);
+    const locked = await req(uA.cookie, "PUT", "/api/defaults", { fortnight_digest_enabled: true });
+    ok("F1: a user without defaults.manage cannot switch it (403) and it stays OFF", locked.status === 403 && (await getDef())?.fortnight_digest_enabled === false, `${locked.status}`);
+    const on = await setDefaults({ fortnight_digest_enabled: true });
+    ok("F1: Admin switches it ON (200); it reads back ON and the daily switch is untouched", on.status === 200 && (await getDef())?.fortnight_digest_enabled === true && (await getDef())?.digest_enabled === true, `${on.status} ${JSON.stringify(on.data).slice(0, 120)}`);
+
+    const early = await ftick(istAt("2032-03-15", 21, 59), "f1early-" + s);
+    ok("F1: ON: 21:59 IST on the 15th sends nothing yet", early.data?.fired === false && /before 22:00/.test(String(early.data?.reason)), JSON.stringify(early.data).slice(0, 160));
+    const d14 = await ftick(istAt("2032-03-14", 22, 0), "f1d14-" + s), d16 = await ftick(istAt("2032-03-16", 22, 0), "f1d16-" + s), feb28 = await ftick(istAt("2032-02-28", 22, 0), "f1f28-" + s);
+    ok("F1: ON: the 14th, the 16th and 28 Feb of a leap year are not a fortnight end: nothing sent, and it says so",
+      [d14, d16, feb28].every((t) => t.data?.fired === false && /not a fortnight end/i.test(String(t.data?.reason))) && (await mailLogs.countDocuments({ entity: "FortnightDigest" , subject: /2032-0[23]-(14|16|28)$/ })) === 0,
+      JSON.stringify([d14.data?.reason, d16.data?.reason, feb28.data?.reason]));
+
+    const first = await ftick(istAt("2032-03-15", 22, 0), "f1a-" + s);
+    const t1 = textOf(first);
+    ok("F1: the 15th at 22:00 IST: one mail to the recipient, subject 'Fortnight digest 2032-03-01 to 2032-03-15'",
+      first.data?.fired === true && first.data?.day === "2032-03-15" && (first.data?.results ?? []).length === 1 && (await fRows("2032-03-01", "2032-03-15")) === 1,
+      JSON.stringify(first.data).slice(0, 220));
+    ok("F1: ...the mail is the daily digest's format with the fortnight as its range: title 'Fortnight digest', the 'Range 2032-03-01 to 2032-03-15' line, the range column, the same tables",
+      /^Fortnight digest, 2032-03-01 to 2032-03-15/.test(t1) && t1.includes("Range 2032-03-01 to 2032-03-15.") && t1.includes("Range (2032-03-01 to 2032-03-15)") && /CANDIDATES/.test(t1) && /TRAINERS/.test(t1)
+      && t1.includes("reports/daily?date=2032-03-15&from=2032-03-01"),
+      t1.slice(0, 400));
+    const again = await ftick(istAt("2032-03-15", 22, 30), "f1b-" + s);
+    const raced = await Promise.all([ftick(istAt("2032-03-15", 23, 0), "f1c-" + s), ftick(istAt("2032-03-15", 23, 0), "f1d-" + s)]);
+    ok("F1: a later tick and two racing ticks the same evening send no second mail (one per recipient per fortnight)",
+      again.data?.fired === false && raced.every((r) => r.data?.fired === false) && (await fRows("2032-03-01", "2032-03-15")) === 1, JSON.stringify([again.data?.reason, raced.map((r) => r.status)]));
+    const daily = await tick(istAt("2032-03-15", 22, 0), "f1daily-" + s);
+    ok("F1: the daily digest still goes the same day, on its own claim and subject (the two never share a claim)",
+      daily.data?.fired === true && (await mailLogs.countDocuments({ entity: "DailyDigest", subject: mailSubject("2032-03-15") })) === 1, JSON.stringify(daily.data).slice(0, 160));
+
+    const end = await ftick(istAt("2032-03-31", 22, 0), "f1end-" + s);
+    ok("F1: the month's last day (31 Mar) sends the second fortnight, 2032-03-16 to 2032-03-31",
+      end.data?.fired === true && (await fRows("2032-03-16", "2032-03-31")) === 1 && textOf(end).includes("Range 2032-03-16 to 2032-03-31."), JSON.stringify(end.data).slice(0, 200));
+    const leap = await ftick(istAt("2032-02-29", 22, 0), "f1leap-" + s);
+    ok("F1: 29 Feb 2032 (a leap year, and a Sunday) is a fortnight end and goes: 2032-02-16 to 2032-02-29",
+      leap.data?.fired === true && (await fRows("2032-02-16", "2032-02-29")) === 1, JSON.stringify(leap.data).slice(0, 200));
+    const nonLeap = await ftick(istAt("2031-02-28", 22, 0), "f1nl-" + s), jan30 = await ftick(istAt("2032-01-30", 22, 0), "f1j30-" + s);
+    ok("F1: 28 Feb 2031 (not a leap year) is a fortnight end (2031-02-16 to 2031-02-28); 30 Jan, in a 31-day month, is not",
+      nonLeap.data?.fired === true && (await fRows("2031-02-16", "2031-02-28")) === 1 && jan30.data?.fired === false && /not a fortnight end/i.test(String(jan30.data?.reason)),
+      JSON.stringify([nonLeap.data?.reason, jan30.data?.reason]));
+    const badKind = await req(admin, "POST", "/api/test/digest-tick", { now: istAt("2032-03-15", 22, 0).toISOString(), kind: "fortnite" });
+    ok("F1: the test door refuses an unknown kind (400) instead of silently running the daily tick", badKind.status === 400, `${badKind.status}`);
+
+    await setDefaults({ digest_enabled: false });
+    const apr = await ftick(istAt("2032-04-30", 22, 0), "f1apr-" + s), aprDaily = await tick(istAt("2032-04-30", 22, 0), "f1aprd-" + s);
+    ok("F1: with the DAILY digest OFF the fortnight one still goes (30 Apr: 2032-04-16 to 2032-04-30), and the daily one does not",
+      apr.data?.fired === true && (await fRows("2032-04-16", "2032-04-30")) === 1 && aprDaily.data?.fired === false && (await mailLogs.countDocuments({ entity: "DailyDigest", subject: mailSubject("2032-04-30") })) === 0,
+      JSON.stringify([apr.data?.reason, aprDaily.data?.reason]));
+    await setDefaults({ digest_enabled: true, fortnight_digest_enabled: false });
+    const offAgain = await ftick(istAt("2032-05-15", 22, 0), "f1off2-" + s);
+    ok("F1: switched OFF again, the next fortnight end sends nothing", offAgain.data?.fired === false && (await fRows("2032-05-01", "2032-05-15")) === 0, JSON.stringify(offAgain.data).slice(0, 160));
+
+    // the screen: a second On/Off switch under the daily one, OFF by default, saved on the click (only its own field)
+    const { ctx, page } = await newPage(uAdm.email, PW);
+    await page.goto(`${BASE}/admin?tab=defaults`, { waitUntil: "domcontentloaded" });
+    const fbox = page.getByTestId("fortnight-digest-toggle");
+    await fbox.waitFor({ timeout: 20000 });
+    ok("F1/S: Admin, Defaults shows the fortnight switch, OFF, with its label", (await fbox.getAttribute("role")) === "switch" && (await fbox.getAttribute("aria-checked")) === "false" && /fortnight digest/i.test(await page.locator("body").innerText()), "");
+    await fbox.click();
+    let saved = false;
+    for (let i = 0; i < 40 && !saved; i++) { saved = (await dbDef())?.fortnight_digest_enabled === true; if (!saved) await sleep(250); }
+    ok("F1/S: one click saves it ON (no Save button), the switch shows ON, and the daily switch is untouched",
+      saved && (await fbox.getAttribute("aria-checked")) === "true" && (await dbDef())?.digest_enabled !== false, `saved ${saved}`);
+    // the section Save never carries this switch: a form holding OFF cannot undo another admin's ON
+    await fbox.click();
+    let offSaved = false;
+    for (let i = 0; i < 40 && !offSaved; i++) { offSaved = (await dbDef())?.fortnight_digest_enabled === false; if (!offSaved) await sleep(250); }
+    await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $set: { fortnight_digest_enabled: true } });   // another admin switched it ON
+    const fbs = page.getByLabel("Default batch size");
+    const fbsBefore = (await dbDef())?.batch_size;
+    const fbsTyped = String(Number(fbsBefore ?? 30) + 3);
+    await fbs.fill(fbsTyped);
+    const fPlanning = page.getByRole("heading", { name: "Planning defaults (§8)", exact: true }).locator("xpath=ancestor::div[contains(@class, 'rounded-xl')][1]");
+    await fPlanning.getByRole("button", { name: "Save", exact: true }).click();
+    let fbsSaved = false;
+    for (let i = 0; i < 40 && !fbsSaved; i++) { fbsSaved = String((await dbDef())?.batch_size) === fbsTyped; if (!fbsSaved) await sleep(250); }
+    await sleep(500);
+    ok("F1/S: the section Save saves the batch size but does NOT touch the fortnight switch (another admin's ON is kept)",
+      offSaved && fbsSaved && (await dbDef())?.fortnight_digest_enabled === true, `off ${offSaved} bs ${fbsSaved} fortnight ${(await dbDef())?.fortnight_digest_enabled}`);
+    if (fbsBefore !== undefined) await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $set: { batch_size: fbsBefore } });
+    await ctx.close();
+  } finally {
+    await db.collection("defaults").updateOne({ _singleton: "defaults" }, { $set: { digest_enabled: true, digest_only_approval_mails: false, fortnight_digest_enabled: false } });
+    await setListDirect("");
+    await wipeLocks();
+  }
 });
 
 // ---- M1 a big joining day: the mail's "by batch" line names at most 10 batches and counts the rest. Last in the

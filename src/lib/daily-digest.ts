@@ -64,6 +64,28 @@ export const DIGEST_SENDING_STALE_MS = 15 * 60_000;
 export const DIGEST_MAX_RECIPIENTS = 50;
 export const DIGEST_SWITCHED_OFF = "the daily digest is switched off in Admin, Defaults";
 
+// FORTNIGHT DIGEST (Umesh 2026-12-09: "isi format me fortnight wala digest bhi bana de", built ahead of Karunn sir's OK,
+// so its own switch is OFF by default). It is THIS file's daily digest, unchanged, with the range column set to the
+// fortnight: dailyDigest(day, viewer, { from }) already words a "Range from..to" column for any span, so no number is
+// computed twice. The fortnights are calendar halves: 1st..15th, mailed on the 15th, and 16th..the month's last day,
+// mailed on that last day, at 22:00 IST on any weekday (a Sunday is not skipped: the fortnight would otherwise be lost).
+// Same recipient list and the same per-recipient view (scope, money), the same admin grouping, its own claims
+// (`fortnight-sent:<day>:<email>`) and its own lock, so it never shares a claim with the daily mail of the same day and
+// either switch works without the other.
+export type DigestKind = "daily" | "fortnight";
+export const FORTNIGHT_SWITCHED_OFF = "the fortnight digest is switched off in Admin, Defaults";
+// The fortnight a day ends, as its first day, or null when the day ends none. Pure calendar arithmetic on the string.
+export function fortnightOf(day: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();   // day 0 of the next month = this month's last day
+  if (d === 15) return `${m[1]}-${m[2]}-01`;
+  if (d === last) return `${m[1]}-${m[2]}-16`;
+  return null;
+}
+const claimPrefix = (kind: DigestKind) => (kind === "fortnight" ? "fortnight-sent" : "digest-sent");
+
 export type DigestResult = {
   to: string;
   // mailed = handed to the one mail door (sendMail); its own outcome is `status`. ineligible = not an
@@ -208,13 +230,15 @@ export async function resolveRecipients(raw?: string): Promise<Resolved[]> {
 }
 
 export const JOINED_LINE_MAX = 10;
-const digestSubject = (day: string, from?: string | null) => `Daily digest ${day}${from ? ` (range from ${from})` : ""}`;
+const digestSubject = (day: string, from?: string | null, kind: DigestKind = "daily") =>
+  kind === "fortnight" ? `Fortnight digest ${from} to ${day}` : `Daily digest ${day}${from ? ` (range from ${from})` : ""}`;
+const entityOf = (kind: DigestKind) => (kind === "fortnight" ? "FortnightDigest" : "DailyDigest");
 
 // The mail body for ONE recipient. Karunn sir, 2026-11-02: "tabular form - trainers, candidates, cost". The
 // TABLES are dailyDigest's own (rules.ts builds and words every cell), so the mail and the screen draw the same
 // cells. The Costs table exists only when the digest carries costs (finance.view, or a typed full-view
 // address), so a recipient without the right gets a mail with no cost word and no cost figure in it at all.
-export function digestMailContent(d: DailyDigest, together?: string[]) {
+export function digestMailContent(d: DailyDigest, together?: string[], kind: DigestKind = "daily") {
   const c = d.candidates;
   const lines: string[] = [
     // -354: a shared admin mail names everyone on it, so it reads right even in a client that hides CC.
@@ -227,7 +251,7 @@ export function digestMailContent(d: DailyDigest, together?: string[]) {
       : []),
   ];
   return renderMail({
-    title: `Daily digest, ${d.day}`,
+    title: kind === "fortnight" ? `Fortnight digest, ${d.range_from} to ${d.day}` : `Daily digest, ${d.day}`,
     lines,
     // -356 (Manish ji): the mail carries the tables WITHOUT their descriptions. The API and the screen keep every note.
     tables: d.tables.map(({ note: _note, ...t }) => t),
@@ -240,15 +264,15 @@ export function digestMailContent(d: DailyDigest, together?: string[]) {
 type Built = { r: Resolved; done?: DigestResult; d?: DailyDigest; content?: { html: string; text: string } };
 const tagOf = (r: Resolved) => ({ kind: r.kind, ...(r.full ? { full: true as const } : {}) });
 
-async function buildOne(day: string, r: Resolved, from?: string | null): Promise<Built> {
-  const base = { to: r.to, subject: digestSubject(day, from), entity: "DailyDigest", html: "", text: "" };
+async function buildOne(day: string, r: Resolved, from?: string | null, kind: DigestKind = "daily"): Promise<Built> {
+  const base = { to: r.to, subject: digestSubject(day, from, kind), entity: entityOf(kind), html: "", text: "" };
   if (r.problem || !r.viewer) {
     const o = await sendMail({ ...base, suppress: r.problem ?? PROBLEM_INACTIVE });
     return { r, done: { to: r.to, outcome: "ineligible", status: o.status, reason: o.reason, ...tagOf(r) } };
   }
   try {
     const d = await dailyDigest(day, r.viewer, { ...(r.full ? { fullView: true } : {}), from });
-    return { r, d, content: digestMailContent(d) };
+    return { r, d, content: digestMailContent(d, undefined, kind) };
   } catch (e) {
     const o = await sendMail({ ...base, suppress: `the digest could not be built: ${e instanceof Error ? e.message : String(e)}` });
     return { r, done: { to: r.to, outcome: "failed", status: o.status, reason: o.reason, ...tagOf(r) } };
@@ -273,17 +297,18 @@ export function groupAdmins<T extends Built>(built: T[]): T[][] {
 
 // Send one group: a private mail for a group of one, else ONE mail To the first and CC the rest. Every member gets a
 // result carrying the same outcome.
-async function sendGroup(day: string, g: Built[], includeText: boolean, from?: string | null): Promise<DigestResult[]> {
+async function sendGroup(day: string, g: Built[], includeText: boolean, from?: string | null, kind: DigestKind = "daily"): Promise<DigestResult[]> {
   if (g.length === 1 && g[0].done) return [g[0].done];
-  const subject = digestSubject(day, from);
+  const subject = digestSubject(day, from, kind);
+  const entity = entityOf(kind);
   if (g.length === 1) {
     const { r, content } = g[0];
-    const o = await sendMail({ to: r.to, subject, entity: "DailyDigest", ...content! });
+    const o = await sendMail({ to: r.to, subject, entity, ...content! });
     return [{ to: r.to, outcome: "mailed", status: o.status, reason: o.reason, ...(includeText ? { text: content!.text } : {}), ...tagOf(r) }];
   }
   const group = g.map((x) => x.r.to);
-  const content = digestMailContent(g[0].d!, g.map((x) => x.r.viewer!.name || x.r.to));
-  const o = await sendMail({ to: group[0], cc: group.slice(1), subject, entity: "DailyDigest", ...content });
+  const content = digestMailContent(g[0].d!, g.map((x) => x.r.viewer!.name || x.r.to), kind);
+  const o = await sendMail({ to: group[0], cc: group.slice(1), subject, entity, ...content });
   return g.map((x) => ({ to: x.r.to, outcome: "mailed" as const, status: o.status, reason: o.reason, group, ...(includeText ? { text: content.text } : {}), ...tagOf(x.r) }));
 }
 
@@ -291,9 +316,9 @@ async function sendGroup(day: string, g: Built[], includeText: boolean, from?: s
 // the day, 2..3 = a retry), or 0 when somebody else holds it or it is not due. Both paths are atomic:
 // the first is an insert on a unique _id, a retry is one findOneAndUpdate whose filter is the whole
 // eligibility test, so of N racers exactly one gets the document back.
-async function takeClaim(day: string, to: string, instance: string, now: Date): Promise<number> {
+async function takeClaim(day: string, to: string, instance: string, now: Date, kind: DigestKind = "daily"): Promise<number> {
   const col = mongoose.connection.db!.collection("job_locks");
-  const _id = `digest-sent:${day}:${to}` as any;
+  const _id = `${claimPrefix(kind)}:${day}:${to}` as any;
   try {
     await col.insertOne({ _id, day, to, instance, at: now, status: "sending", attempts: 1 });
     return 1;
@@ -319,14 +344,14 @@ async function takeClaim(day: string, to: string, instance: string, now: Date): 
 // Record how the attempt ended. "sent" is final; a failed or skipped send is retryable until the cap.
 // Conditional on the holder: a slow original sender whose claim was re-taken after 15 minutes (the stale rule) must not
 // overwrite the re-taker's state (a late "retry" over a "sent" would bring a third mail). Nothing matched = not ours any more.
-async function settleClaim(day: string, to: string, attempt: number, instance: string, res: DigestResult, at: Date): Promise<void> {
+async function settleClaim(day: string, to: string, attempt: number, instance: string, res: DigestResult, at: Date, kind: DigestKind = "daily"): Promise<void> {
   let set: Record<string, unknown>;
   if (res.outcome === "ineligible") set = { status: "closed" };
   else if (res.status === "sent") set = { status: "sent", sent_at: at };
   else if (attempt >= DIGEST_MAX_ATTEMPTS) set = { status: "exhausted" };
   else set = { status: "retry", next_at: new Date(at.getTime() + DIGEST_RETRY_GAP_MS) };
   await mongoose.connection.db!.collection("job_locks").updateOne(
-    { _id: `digest-sent:${day}:${to}` as any, instance, attempts: attempt, status: "sending" },
+    { _id: `${claimPrefix(kind)}:${day}:${to}` as any, instance, attempts: attempt, status: "sending" },
     { $set: { ...set, last_status: res.status ?? res.outcome, last_reason: res.reason ?? null, last_at: at } },
   );
 }
@@ -336,21 +361,35 @@ async function settleClaim(day: string, to: string, attempt: number, instance: s
 // `skipLock` and `simulate` are for the TEST-ONLY clock door (it 404s outside center_erp_ci* databases):
 // `skipLock` proves the claims alone carry exactly-once; `simulate[attempt-1]` replaces the outcome of a
 // real send, because every test env suppresses mail so a genuine "sent" or "failed" cannot occur there.
-export async function digestTick(opts: { now?: Date; instance?: string; includeText?: boolean; skipLock?: boolean; simulate?: Array<"sent" | "failed" | "skipped"> } = {}): Promise<DigestTickResult> {
+// `kind: "fortnight"` runs the fortnight digest instead (see FORTNIGHT DIGEST above): same hour, no Sunday rule, only on
+// a fortnight's last day, behind its own switch, lock and claims. Everything else below is shared.
+export async function digestTick(opts: { now?: Date; instance?: string; includeText?: boolean; skipLock?: boolean; simulate?: Array<"sent" | "failed" | "skipped">; kind?: DigestKind } = {}): Promise<DigestTickResult> {
+  const kind: DigestKind = opts.kind === "fortnight" ? "fortnight" : "daily";
   const clock = () => opts.now ?? new Date();
   const now = clock();
   const instance = opts.instance ?? "digest-" + process.pid;
   const day = istDayOf(now);
   if (istMinuteOfDay(now) < DIGEST_HOUR_IST * 60) return { fired: false, day, reason: `before ${DIGEST_HOUR_IST}:00 IST`, results: [] };
-  // -355: no scheduled digest on a Sunday. Checked before any lock or claim, so a Sunday leaves no trace; a Saturday retry
-  // cannot spill into it either, because a retry never leaves its own IST day.
-  if (istWeekday(day) === 0) return { fired: false, day, reason: `no scheduled digest on Sunday (it goes ${DIGEST_SEND_DAYS})`, results: [] };
+  let from: string | null = null;
+  if (kind === "fortnight") {
+    from = fortnightOf(day);
+    if (!from) return { fired: false, day, reason: "not a fortnight end (the fortnight digest goes on the 15th and on the month's last day)", results: [] };
+  } else if (istWeekday(day) === 0) {
+    // -355: no scheduled digest on a Sunday. Checked before any lock or claim, so a Sunday leaves no trace; a Saturday retry
+    // cannot spill into it either, because a retry never leaves its own IST day.
+    return { fired: false, day, reason: `no scheduled digest on Sunday (it goes ${DIGEST_SEND_DAYS})`, results: [] };
+  }
   await dbConnect();
   // -357: the Admin switch. Checked before any lock or claim, so a day with the digest OFF leaves no trace and nothing
   // to retry; switched back ON the same evening, the next tick sends as usual. Publish now does not read it.
-  if ((await getDefaults()).digest_enabled === false) return { fired: false, day, reason: DIGEST_SWITCHED_OFF, results: [] };
-  if (!opts.skipLock && !(await takeJobLock("daily-digest", 10 * 60_000, instance))) {
-    return { fired: false, day, reason: "another container holds the daily-digest lock", results: [] };
+  // The fortnight digest reads ONLY its own switch (default OFF), so either one goes without the other.
+  const dflt = await getDefaults();
+  if (kind === "fortnight" ? dflt.fortnight_digest_enabled !== true : dflt.digest_enabled === false) {
+    return { fired: false, day, reason: kind === "fortnight" ? FORTNIGHT_SWITCHED_OFF : DIGEST_SWITCHED_OFF, results: [] };
+  }
+  const lockName = kind === "fortnight" ? "fortnight-digest" : "daily-digest";
+  if (!opts.skipLock && !(await takeJobLock(lockName, 10 * 60_000, instance))) {
+    return { fired: false, day, reason: `another container holds the ${lockName} lock`, results: [] };
   }
   try {
     const recipients = await resolveRecipients();
@@ -358,7 +397,7 @@ export async function digestTick(opts: { now?: Date; instance?: string; includeT
     // one was deactivated, or became a Trainer): every cost-approval mail is being suppressed and nothing replaces
     // it. Say so ON THE RECORD, once per IST day (a claim, so two containers write one row), and in the result.
     let warning: string | undefined;
-    if ((await getDefaults()).digest_only_approval_mails === true && !recipients.some(isDeliverable)) {
+    if (kind === "daily" && (await getDefaults()).digest_only_approval_mails === true && !recipients.some(isDeliverable)) {
       warning = DIGEST_ONLY_NOBODY;
       const claimed = await mongoose.connection.db!.collection("job_locks").insertOne({ _id: `digest-warn:${day}` as any, day, instance, at: now }).then(() => true, (e: any) => { if (e?.code === 11000) return false; throw e; });
       if (claimed) await MailLog.create({ to: "(daily digest: no deliverable recipient)", subject: `Daily digest ${day}: digest-only is ON with nobody to send it to`, status: "skipped", entity: "DailyDigestWarning", reason: DIGEST_ONLY_NOBODY }).catch(async () => { await mongoose.connection.db!.collection("job_locks").deleteOne({ _id: `digest-warn:${day}` as any }).catch(() => {}); });   // a failed log write must not use up the day's warning
@@ -368,17 +407,17 @@ export async function digestTick(opts: { now?: Date; instance?: string; includeT
     const won: Array<Built & { attempt: number }> = [];
     for (const r of recipients) {
       if (istDayOf(clock()) !== day) break;   // a long tick that crosses midnight must not send yesterday's digest
-      const attempt = await takeClaim(day, r.to, instance, clock());
+      const attempt = await takeClaim(day, r.to, instance, clock(), kind);
       if (!attempt) continue;
       let built: Built;
-      try { built = await buildOne(day, r); } catch (e) { built = { r, done: { to: r.to, outcome: "failed", status: "failed", reason: e instanceof Error ? e.message : String(e), ...tagOf(r) } }; }
+      try { built = await buildOne(day, r, from, kind); } catch (e) { built = { r, done: { to: r.to, outcome: "failed", status: "failed", reason: e instanceof Error ? e.message : String(e), ...tagOf(r) } }; }
       won.push({ ...built, attempt });
     }
     const results: DigestResult[] = [];
     for (const g of groupAdmins(won)) {
       let rs: DigestResult[];
       try {
-        rs = await sendGroup(day, g, opts.includeText === true);
+        rs = await sendGroup(day, g, opts.includeText === true, from, kind);
         // the group shares one send, so one simulated outcome: the To's attempt picks it
         const sim = opts.simulate?.[g[0].attempt - 1];
         for (const res of rs) if (sim && res.outcome === "mailed") res.status = sim;
@@ -389,7 +428,7 @@ export async function digestTick(opts: { now?: Date; instance?: string; includeT
       }
       for (let i = 0; i < g.length; i++) {
         const res = { ...rs[i], attempt: g[i].attempt };
-        await settleClaim(day, g[i].r.to, g[i].attempt, instance, res, clock()).catch(() => {});
+        await settleClaim(day, g[i].r.to, g[i].attempt, instance, res, clock(), kind).catch(() => {});
         results.push(res);
       }
     }
@@ -397,7 +436,7 @@ export async function digestTick(opts: { now?: Date; instance?: string; includeT
     return { fired: true, day, ...(warning ? { warning } : {}), results };
   } finally {
     // Released as soon as the work is done: the durable claims above, not this lock's TTL, are what stop a second send.
-    if (!opts.skipLock) await mongoose.connection.db!.collection("job_locks").deleteOne({ _id: "daily-digest" as any, holder: instance }).catch(() => {});
+    if (!opts.skipLock) await mongoose.connection.db!.collection("job_locks").deleteOne({ _id: lockName as any, holder: instance }).catch(() => {});
   }
 }
 

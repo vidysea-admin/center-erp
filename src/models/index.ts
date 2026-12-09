@@ -33,6 +33,9 @@ export const TRAINER_PIPELINE = [
   "Documents Completed",
   "Sent to NSDC",
   "NSDC Approved",
+  // -366 (Manish's 8 Dec trainer sheet, its Awaiting for ToT rows): approved by NSDC, waiting for a TOT
+  // slot before the eligibility fee is paid. Optional: NSDC Approved can still go straight to payment.
+  "Awaiting TOT",
   "NSDC Rejected",
   "TOT Payment Done",
   "TOT Scheduled",
@@ -2013,6 +2016,9 @@ const DefaultsSchema = new Schema({
   cost_head_typing: { type: Boolean, default: true },
   // trainer-pay #6: the three trainer payment types, comma-separated. Placeholders until Shubhi names them.
   trainer_pay_types: { type: String, default: "Type 1 - to confirm (Shubhi), Type 2 - to confirm (Shubhi), Type 3 - to confirm (Shubhi)" },
+  // fortnight digest (Umesh 2026-12-09): the same digest with the fortnight as its range, on the 15th and the month's
+  // last day at 22:00 IST. Its own switch, OFF by default: Karunn sir has not approved it yet.
+  fortnight_digest_enabled: { type: Boolean, default: false },
   // erp06: the dates the Target vs actual report reads (Manish's fortnightly line), as "YYYY-MM-DD,YYYY-MM-DD".
   // A STRING for the same reason as digest_recipients: getDefaults() merges only number/string/boolean fields.
   report_checkpoints: { type: String, default: "" },

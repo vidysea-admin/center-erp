@@ -79,6 +79,9 @@ export type AppDefaults = {
   cost_head_typing: boolean;
   // trainer-pay #6 (goal-00, 2026-12-09): exactly three trainer payment types, comma-separated (parsePayTypes).
   trainer_pay_types: string;
+  // fortnight digest (Umesh 2026-12-09): the daily digest's mail with the fortnight as its range (1st-15th on the 15th,
+  // 16th-last day on the last day), 22:00 IST, same list. Independent of digest_enabled. Default OFF.
+  fortnight_digest_enabled: boolean;
   // erp06: checkpoint dates for the Target vs actual certified report, "YYYY-MM-DD" comma-separated, sorted.
   report_checkpoints: string;
   // erp06-plan: days after planned_end at which a batch's target lands on the line (Manish's sheet: 6).
@@ -166,6 +169,7 @@ export const DEFAULT_VALUES: AppDefaults = {
   digest_enabled: true,
   cost_head_typing: true,
   trainer_pay_types: TRAINER_PAY_TYPES_DEFAULT,
+  fortnight_digest_enabled: false,
   report_checkpoints: "",
   cert_track_assessment_days: 6,
   followup_alerts_enabled: false,
