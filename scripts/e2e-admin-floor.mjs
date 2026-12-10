@@ -136,6 +136,10 @@ if (!sessA || !sessB) {
       const afterAny = after.length ? after : await effectiveAdmins(sessB);
       ok("QA-1997: the same race through the REJECT door also never leaves zero Admins",
         afterAny.length >= 1, `both answered ${rc.status}/${rd.status} and no Admin can sign in`);
+      // -368 wall: whichever of A or B lost the race stayed Rejected, so QA-2014 below found one
+      // normal Admin instead of two whenever A was the one rejected (random, order of the race).
+      // Put both back through whichever session still works, the same way QA-1996 does above.
+      for (const c of [sessA, sessB]) for (const id of [A.id, B.id]) await req(c, "PATCH", `/api/users/${id}`, { active: true, approval: "approve" });
     } else {
       ok("QA-1997: the reject-door race had two Admins to race", false,
         `count=${before.length} - this pin measured nothing`);
